@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test"
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import * as os from "node:os"
 import { tmpdir } from "node:os"
@@ -27,20 +27,35 @@ const texts = (system: Array<{ text: string }>) => system.map((p) => p.text)
 
 interface Handlers { [kind: string]: (event: any) => void | Promise<void> }
 
-async function makeHarness(directory: string): Promise<{ handlers: Handlers; cleanup: () => void }> {
+async function makeHarness(directory: string): Promise<{ handlers: Handlers; subscribed: string[] | null; cleanup: () => void }> {
   const handlers: Handlers = {}
+  let subscribed: string[] | null = null
   const ctx = {
     location: { directory },
     options: {},
+    event: {
+      subscribe: (opts?: any) => {
+        subscribed = opts?.types ?? null
+        return (async function* () {})()
+      },
+    },
     session: {
       hook: async (kind: string, handler: (event: any) => void) => {
         handlers[kind] = handler
         return { dispose: async () => { delete handlers[kind] } }
       },
+      get: async () => { throw new Error("no sessions in wiring harness") },
+      instructions: {
+        entry: {
+          list: async () => [],
+          put: async () => {},
+          remove: async () => {},
+        },
+      },
     },
   } as any
   const cleanup = await pluginDefault.setup(ctx)
-  return { handlers, cleanup: cleanup ?? (() => {}) }
+  return { handlers, subscribed, cleanup: cleanup ?? (() => {}) }
 }
 
 beforeEach(() => {
@@ -67,6 +82,7 @@ afterEach(() => {
 describe("plugin end-to-end", () => {
   it("happy path: explicit qwen rule applies, default skipped", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       default: { mode: "append", prompt: "DEFAULT" },
       rules: [
         { match: { modelIDGlob: "qwen*" }, mode: "replace", prompt: "QWEN-OVERRIDE" },
@@ -80,6 +96,7 @@ describe("plugin end-to-end", () => {
 
   it("default fires when no explicit rule matched", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       default: { mode: "append", prompt: "DEFAULT" },
       rules: [
         { match: { modelIDGlob: "qwen*" }, mode: "replace", prompt: "QWEN" },
@@ -93,6 +110,7 @@ describe("plugin end-to-end", () => {
 
   it("replace then append: both apply in declared order", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       rules: [
         { match: { modelIDGlob: "qwen*" }, mode: "replace", prompt: "REPLACED" },
         { match: {}, mode: "append", prompt: "APPENDED" },
@@ -106,6 +124,7 @@ describe("plugin end-to-end", () => {
 
   it("fail-loud: missing promptFile injects error block and writes log", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       rules: [
         { match: { modelIDGlob: "qwen*" }, mode: "replace", promptFile: "./missing.md" },
         { match: {}, mode: "append", prompt: "VALID" },
@@ -130,6 +149,7 @@ describe("plugin end-to-end", () => {
 
   it("lenient: missing promptFile skips silently but still logs", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       lenient: true,
       rules: [
         { match: { modelIDGlob: "qwen*" }, mode: "replace", promptFile: "./missing.md" },
@@ -146,9 +166,16 @@ describe("plugin end-to-end", () => {
     expect(stderrLines().some((l) => l.includes("code=promptfile-error"))).toBe(true)
   })
 
-  it("malformed JSON: fail-loud injects error block, no rules applied", async () => {
-    writeFileSync(configPath, "{ not valid json")
+  it("malformed JSON after setup: fail-loud injects error block, no rules applied", async () => {
+    // valid system-mode config at setup time, corrupted before the request
+    writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
+      rules: [{ match: { modelIDGlob: "qwen*" }, mode: "replace", prompt: "X" }],
+    }))
     const { handlers } = await makeHarness(tmp)
+    writeFileSync(configPath, "{ not valid json")
+    const future = new Date(Date.now() + 5000)
+    utimesSync(configPath, future, future)
     const system = [part("original")]
     await handlers["context"]!({ model: qwen, agent: "build", system })
     expect(system[0]!.text).toContain("<SYSTEM POLICY ERROR")
@@ -161,6 +188,7 @@ describe("plugin end-to-end", () => {
 
   it("default does not fire when an explicit rule matched but failed to resolve promptFile", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       lenient: true,  // suppress visible error block so we can assert cleanly on system
       default: { mode: "append", prompt: "DEFAULT-SHOULD-NOT-APPEAR" },
       rules: [
@@ -174,15 +202,17 @@ describe("plugin end-to-end", () => {
     expect(system).toEqual([part("original")])
   })
 
-  it("no config file: silent no-op", async () => {
-    const { handlers } = await makeHarness(tmp)
-    const system = [part("original")]
-    await handlers["context"]!({ model: qwen, agent: "build", system })
-    expect(system).toEqual([part("original")])
+  it("no config file: entry mode wired and inert", async () => {
+    const { handlers, subscribed } = await makeHarness(tmp)
+    expect(subscribed).toEqual(["session.created", "session.model.selected", "session.agent.selected"])
+    expect(Object.keys(handlers)).toEqual(["prompt"])
+    // the prompt sync with no config makes no API calls and throws nothing
+    await handlers["prompt"]!({ sessionID: "ses-none" })
   })
 
   it("old-style V1 config works unchanged", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       lenient: false,
       default: { mode: "append", prompt: "DEFAULT" },
       rules: [
@@ -201,6 +231,7 @@ describe("plugin end-to-end", () => {
 
   it("agent rule skips title requests", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       rules: [{ match: { agent: "build" }, mode: "append", prompt: "BUILD-ONLY" }],
     }))
     const { handlers } = await makeHarness(tmp)
@@ -216,6 +247,7 @@ describe("plugin end-to-end", () => {
 
   it("hooks filtering: config hooks limits which kinds fire", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       hooks: ["generate"],
       rules: [{ match: {}, mode: "append", prompt: "GEN-ONLY" }],
     }))
@@ -230,6 +262,7 @@ describe("plugin end-to-end", () => {
 
   it("variant and except: max gets its rule, everything else under the provider gets the other", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       rules: [
         { match: { providerID: "openrouter", modelID: "qwen3-coder", variant: "max" }, mode: "append", prompt: "VARIANT-MAX" },
         { match: { providerID: "openrouter" }, except: { modelID: "qwen3-coder", variant: "max" }, mode: "append", prompt: "VARIANT-OTHER" },
@@ -249,6 +282,7 @@ describe("plugin end-to-end", () => {
 
   it("hooks: [] disables the plugin on every hook kind", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       hooks: [],
       rules: [{ match: {}, mode: "append", prompt: "NEVER" }],
     }))
@@ -260,6 +294,7 @@ describe("plugin end-to-end", () => {
 
   it("mutates the system array in place", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       rules: [{ match: {}, mode: "append", prompt: "ADDED" }],
     }))
     const { handlers } = await makeHarness(tmp)
@@ -273,6 +308,7 @@ describe("plugin end-to-end", () => {
 
   it("hooks-invalid: fail-loud block on context, rule still applies", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       hooks: "context",
       rules: [{ match: {}, mode: "append", prompt: "VALID" }],
     }))
@@ -286,7 +322,8 @@ describe("plugin end-to-end", () => {
   })
 
   it("cleanup disposes all registered hooks", async () => {
-    writeFileSync(configPath, JSON.stringify({ rules: [] }))
+    writeFileSync(configPath, JSON.stringify({
+      delivery: "system", rules: [] }))
     const { handlers, cleanup } = await makeHarness(tmp)
     expect(Object.keys(handlers).length).toBe(4)
     cleanup()
@@ -295,6 +332,7 @@ describe("plugin end-to-end", () => {
 
   it("compaction handler applies rules when hooks lists compaction", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       hooks: ["compaction"],
       rules: [{ match: {}, mode: "append", prompt: "COMPACT-ONLY" }],
     }))
@@ -308,7 +346,8 @@ describe("plugin end-to-end", () => {
   })
 
   it("setup failure disposes already-registered hooks", async () => {
-    writeFileSync(configPath, JSON.stringify({ rules: [] }))
+    writeFileSync(configPath, JSON.stringify({
+      delivery: "system", rules: [] }))
     const handlers: Record<string, (event: any) => void | Promise<void>> = {}
     const registrations: Array<{ disposed: boolean; dispose: () => Promise<void> }> = []
     const ctx = {
@@ -333,6 +372,7 @@ describe("plugin end-to-end", () => {
 
   it("handler guard catches malformed events", async () => {
     writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
       rules: [{ match: {}, mode: "append", prompt: "X" }],
     }))
     const { handlers } = await makeHarness(tmp)
@@ -342,3 +382,25 @@ describe("plugin end-to-end", () => {
     expect(line).toBeDefined()
   })
 })
+
+describe("delivery wiring", () => {
+  it("config without delivery: entry mode wires events, not session hooks", async () => {
+    writeFileSync(configPath, JSON.stringify({
+      rules: [{ match: { providerID: "openrouter" }, mode: "append", prompt: "X" }],
+    }))
+    const { handlers, subscribed } = await makeHarness(tmp)
+    expect(subscribed).toEqual(["session.created", "session.model.selected", "session.agent.selected"])
+    expect(Object.keys(handlers)).toEqual(["prompt"])
+  })
+
+  it("delivery system wires session hooks, not events", async () => {
+    writeFileSync(configPath, JSON.stringify({
+      delivery: "system",
+      rules: [{ match: { providerID: "openrouter" }, mode: "append", prompt: "X" }],
+    }))
+    const { handlers, subscribed } = await makeHarness(tmp)
+    expect(subscribed).toBeNull()
+    expect(Object.keys(handlers).sort()).toEqual(["compaction", "context", "generate", "title"])
+  })
+})
+

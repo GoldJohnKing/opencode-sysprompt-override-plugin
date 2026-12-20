@@ -9,14 +9,16 @@ const DEFAULT_KEY = KEY_PREFIX + "default"
 const SYNC_EVENT_TYPES = ["session.created", "session.model.selected", "session.agent.selected"]
 
 export interface SessionInfoLike {
-  agent?: string
-  model?: { providerID: string; id: string; variant?: string }
+  agent?: string | undefined
+  model?: { providerID: string; id: string; variant?: string | undefined } | undefined
 }
 
 export interface EntryContext {
   location: { directory: string }
   event: {
-    subscribe(opts?: { types?: string[]; signal?: AbortSignal }): AsyncIterable<{ type: string; data?: { sessionID?: string } }>
+    // Structurally loose on purpose: the SDK's subscribe is generic over a
+    // branded event-name union a decoupled structural type cannot express.
+    subscribe(opts?: any): AsyncIterable<{ type: string; data?: Record<string, unknown> }>
   }
   session: {
     get(input: { sessionID: string }): Promise<SessionInfoLike>
@@ -146,7 +148,7 @@ export async function setupEntryMode(ctx: EntryContext): Promise<() => void> {
     try {
       for await (const event of subscription) {
         const sessionID = event.data?.sessionID
-        if (sessionID === undefined) continue
+        if (typeof sessionID !== "string") continue
         await syncSession(ctx, sessionID)
       }
     } catch {

@@ -40,10 +40,21 @@ async function makeHarness(directory: string) {
   const ctx = {
     location: { directory },
     options: {},
+    event: {
+      subscribe: (opts?: any) => (async function* () {})(),
+    },
     session: {
       hook: async (kind: string, handler: (event: any) => void) => {
         handlers[kind] = handler
         return { dispose: async () => { delete handlers[kind] } }
+      },
+      get: async () => { throw new Error("no sessions in bundle harness") },
+      instructions: {
+        entry: {
+          list: async () => [],
+          put: async () => {},
+          remove: async () => {},
+        },
       },
     },
   } as any
@@ -91,6 +102,7 @@ describe("bundled plugin smoke", () => {
     writeFileSync(
       configPath,
       JSON.stringify({
+        delivery: "system",
         default: { mode: "append", prompt: "DEFAULT" },
         rules: [{ match: { modelIDGlob: "qwen*" }, mode: "replace", prompt: "QWEN-BUNDLE-OVERRIDE" }],
       }),
@@ -105,6 +117,7 @@ describe("bundled plugin smoke", () => {
     writeFileSync(
       configPath,
       JSON.stringify({
+        delivery: "system",
         rules: [
           { match: { modelIDGlob: "qwen*" }, mode: "replace", promptFile: "./missing.md" },
           { match: {}, mode: "append", prompt: "VALID" },
@@ -128,6 +141,7 @@ describe("bundled plugin smoke", () => {
     writeFileSync(
       configPath,
       JSON.stringify({
+        delivery: "system",
         default: { mode: "append", prompt: "DEFAULT-BUNDLE" },
         rules: [{ match: { modelIDGlob: "qwen*" }, mode: "replace", prompt: "QWEN" }],
       }),
@@ -138,11 +152,10 @@ describe("bundled plugin smoke", () => {
     expect(system).toEqual([part("original"), part("DEFAULT-BUNDLE")])
   })
 
-  it("no config file: silent no-op", async () => {
-    // Don't write configPath — should be a no-op
+  it("no config file: entry mode wired and inert", async () => {
+    // Don't write configPath — entry mode is wired (default) and the sync is a no-op
     const handlers = await makeHarness(tmp)
-    const system = [part("original")]
-    await handlers["context"]!({ model: qwen, agent: "build", system })
-    expect(system).toEqual([part("original")])
+    expect(Object.keys(handlers)).toEqual(["prompt"])
+    await handlers["prompt"]!({ sessionID: "ses-none" })
   })
 })

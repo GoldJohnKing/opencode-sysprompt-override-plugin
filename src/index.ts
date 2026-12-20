@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin"
-import { hookKinds, loadConfigIfChanged, resolvePromptText } from "./config"
+import { deliveryOf, hookKinds, loadConfigIfChanged, resolvePromptText } from "./config"
+import { setupEntryMode } from "./entry"
 import { matches } from "./match"
 import { applyRule } from "./apply"
 import { reportError, flushErrors, type ErrorContext } from "./errors"
@@ -19,6 +20,11 @@ interface HookEvent {
 export default Plugin.define({
   id: "opencode-sysprompt-override",
   async setup(ctx) {
+    // The delivery mode is fixed at load time, like the hooks field.
+    const initial = loadConfigIfChanged(ctx.location.directory)
+    if (deliveryOf(initial?.cfg ?? {}) === "entry") {
+      return setupEntryMode(ctx)
+    }
     const guard = (kind: HookKind) => (event: HookEvent) => {
       try {
         transform(ctx.location.directory, kind, event)
