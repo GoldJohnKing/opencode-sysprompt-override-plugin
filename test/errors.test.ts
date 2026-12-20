@@ -170,3 +170,19 @@ describe("flushErrors deferred injection", () => {
     expect(output.system.map((p) => p.text)).toContain("REPLACEMENT")
   })
 })
+
+describe("errors without a system target (entry mode)", () => {
+  it("logs and reports to stderr but injects no block", () => {
+    const ctx: ErrorContext = {
+      logPath,
+      lenient: false,
+      configPath: "/fake/config.json",
+      seen: new Set(),
+      pendingBlocks: [],
+    }
+    reportError(ctx, "entry-sync-error", "get failed")
+    flushErrors(ctx)
+    expect(existsSync(logPath)).toBe(true)
+    expect(errSpy.mock.calls[0]![0]).toContain("code=entry-sync-error")
+  })
+})

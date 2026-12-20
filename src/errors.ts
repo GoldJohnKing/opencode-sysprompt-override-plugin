@@ -30,7 +30,7 @@ export interface ErrorContext {
   logPath: string
   lenient: boolean
   configPath?: string
-  output: { system: SystemPart[] }
+  output?: { system: SystemPart[] }
   seen: Set<string>
   pendingBlocks: string[]
 }
@@ -72,6 +72,11 @@ export function reportError(
 
 export function flushErrors(ctx: ErrorContext): void {
   if (ctx.pendingBlocks.length === 0) return
+  // Entry mode has no system target; the log and stderr channels already fired.
+  if (ctx.output === undefined) {
+    ctx.pendingBlocks.length = 0
+    return
+  }
   ctx.output.system.unshift(...ctx.pendingBlocks.map((text) => ({ type: "text" as const, text })))
   ctx.pendingBlocks.length = 0
 }
