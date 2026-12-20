@@ -14,7 +14,13 @@
       "type": "array",
       "items": { "type": "string", "enum": ["context", "compaction", "generate", "title"] },
       "default": ["context"],
-      "description": "Which OpenCode session hooks the plugin acts on. All four are registered; each request checks this list. The default is context."
+      "description": "Which OpenCode session hooks the plugin acts on in system mode. The default is context."
+    },
+    "delivery": {
+      "type": "string",
+      "enum": ["system", "entry"],
+      "default": "entry",
+      "description": "How rules reach the model. entry writes per-session instruction entries (server-rendered context blocks, chronological updates, folded at compaction). system mutates the system prompt directly; mode, position, and hooks only apply there."
     },
     "default": {
       "$ref": "#/definitions/RuleBody",

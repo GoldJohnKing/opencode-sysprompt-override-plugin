@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/system-prompts.schema.json",
   "lenient": false,
-  "hooks": ["context"],
+  "delivery": "entry",
   "default": {
     "mode": "append",
     "prompt": "Be concise. No preamble."

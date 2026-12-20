@@ -1,7 +1,7 @@
 # Instructions-Entry Delivery Mode Design
 
 Date: 2026-12-20
-Status: awaiting approval
+Status: implemented on branch v2 (2026-12-20)
 
 ## Intent
 
