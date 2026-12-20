@@ -1,5 +1,5 @@
 {
-  "name": "opencode-sysprompt-override",
+  "name": "@goldjohnking/opencode-sysprompt-override",
   "version": "0.2.5",
   "description": "Override or extend opencode's per-model system prompt from a JSON config file",
   "license": "MIT",
@@ -9,11 +9,12 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./src/index.ts"
     }
   },
   "files": [
     "dist",
+    "src",
     "schemas",
     "examples",
     "SPEC.md",
@@ -25,10 +26,10 @@
     "prepublishOnly": "make ci"
   },
   "peerDependencies": {
-    "@opencode-ai/plugin": "*"
+    "@opencode/plugin": "^2.2.7"
   },
   "devDependencies": {
-    "@opencode-ai/plugin": "*",
+    "@opencode/plugin": "2.6.5",
     "@semantic-release/changelog": "^6.0.3",
     "@semantic-release/exec": "^7.0.3",
     "@semantic-release/git": "^10.0.1",

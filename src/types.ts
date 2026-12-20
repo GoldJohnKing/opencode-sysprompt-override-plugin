@@ -31,6 +31,18 @@ export interface ModelLike {
   id: string
 }
 
+/**
+ * Structural subset of OpenCode V2's SystemPart. The plugin only reads the
+ * text of existing parts and appends text parts, so cache and metadata stay
+ * opaque.
+ */
+export interface SystemPart {
+  type: "text"
+  text: string
+  cache?: unknown
+  metadata?: Record<string, unknown> | undefined
+}
+
 export interface ErrorEvent {
   timestamp: string
   path?: string

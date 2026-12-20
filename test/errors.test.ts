@@ -6,8 +6,10 @@ import { reportError, flushErrors, type ErrorContext } from "../src/errors"
 
 let tmp: string
 let logPath: string
-let output: { system: string[] }
+let output: { system: Array<{ type: "text"; text: string }> }
 let errSpy: ReturnType<typeof spyOn>
+
+const part = (text: string) => ({ type: "text" as const, text })
 
 function makeCtx(lenient: boolean): ErrorContext {
   return {
@@ -23,7 +25,7 @@ function makeCtx(lenient: boolean): ErrorContext {
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "errors-test-"))
   logPath = join(tmp, "log.jsonl")
-  output = { system: ["original"] }
+  output = { system: [part("original")] }
   errSpy = spyOn(console, "error").mockImplementation(() => {})
 })
 
@@ -38,8 +40,8 @@ describe("reportError fail-loud (default)", () => {
     reportError(ctx, "bad-thing", "something went wrong")
     flushErrors(ctx)
     expect(output.system.length).toBe(2)
-    expect(output.system[0]).toContain("<SYSTEM POLICY ERROR: bad-thing: something went wrong>")
-    expect(output.system[1]).toBe("original")
+    expect(output.system[0]!.text).toContain("<SYSTEM POLICY ERROR: bad-thing: something went wrong>")
+    expect(output.system[1]).toEqual(part("original"))
   })
 
   it("writes a JSON line to the log file", () => {
@@ -56,7 +58,7 @@ describe("reportError fail-loud (default)", () => {
     reportError(ctx, "bad", "m")
     reportError(ctx, "bad", "m")
     flushErrors(ctx)
-    const blocks = output.system.filter((s) => s.startsWith("<SYSTEM POLICY ERROR"))
+    const blocks = output.system.filter((p) => p.text.startsWith("<SYSTEM POLICY ERROR"))
     expect(blocks.length).toBe(2)
   })
 
@@ -82,7 +84,7 @@ describe("reportError lenient", () => {
     const ctx = makeCtx(true)
     reportError(ctx, "bad", "m")
     flushErrors(ctx)
-    expect(output.system).toEqual(["original"])
+    expect(output.system).toEqual([part("original")])
   })
 
   it("still writes to the log file", () => {
@@ -108,7 +110,7 @@ describe("reportError stderr reporting", () => {
     reportError(ctx, "rule-invalid", "bad", { ruleIndex: 0 })
     flushErrors(ctx)
     // lenient suppresses the SYSTEM POLICY ERROR block...
-    expect(output.system).toEqual(["original"])
+    expect(output.system).toEqual([part("original")])
     // ...but the stderr line is still emitted
     expect(errSpy).toHaveBeenCalledTimes(1)
     expect(errSpy.mock.calls[0]![0]).toContain(
@@ -136,7 +138,7 @@ describe("reportError stderr reporting", () => {
   it("escapes backslashes so a trailing backslash can't break out of the msg field", () => {
     const ctx = makeCtx(false)
     // A message ending in a lone backslash: without escaping `\`, the closing
-    // quote of msg="…" would become `\"` (an escaped quote), letting the field
+    // quote of msg="…" would become `\` (an escaped quote), letting the field
     // bleed into spurious key=value tokens. Doubling backslashes prevents it.
     reportError(ctx, "config-malformed", "win path C:\\tmp\\")
     const line = errSpy.mock.calls[0]![0] as string
@@ -161,10 +163,10 @@ describe("flushErrors deferred injection", () => {
     const ctx = makeCtx(false)
     reportError(ctx, "bad", "m")
     // Simulate a `replace` rule wiping output.system
-    ctx.output.system.splice(0, ctx.output.system.length, "REPLACEMENT")
+    ctx.output.system.splice(0, ctx.output.system.length, part("REPLACEMENT"))
     // Then flush — error block must still appear
     flushErrors(ctx)
-    expect(output.system[0]).toContain("<SYSTEM POLICY ERROR")
-    expect(output.system).toContain("REPLACEMENT")
+    expect(output.system[0]!.text).toContain("<SYSTEM POLICY ERROR")
+    expect(output.system.map((p) => p.text)).toContain("REPLACEMENT")
   })
 })

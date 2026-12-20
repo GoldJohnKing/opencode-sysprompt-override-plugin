@@ -1,4 +1,4 @@
-import type { ErrorEvent } from "./types"
+import type { ErrorEvent, SystemPart } from "./types"
 import { writeLog } from "./log"
 
 // Collapse a message to a single line and escape backslashes + quotes so the
@@ -30,7 +30,7 @@ export interface ErrorContext {
   logPath: string
   lenient: boolean
   configPath?: string
-  output: { system: string[] }
+  output: { system: SystemPart[] }
   seen: Set<string>
   pendingBlocks: string[]
 }
@@ -72,6 +72,6 @@ export function reportError(
 
 export function flushErrors(ctx: ErrorContext): void {
   if (ctx.pendingBlocks.length === 0) return
-  ctx.output.system.unshift(...ctx.pendingBlocks)
+  ctx.output.system.unshift(...ctx.pendingBlocks.map((text) => ({ type: "text" as const, text })))
   ctx.pendingBlocks.length = 0
 }

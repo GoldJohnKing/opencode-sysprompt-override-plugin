@@ -1,42 +1,64 @@
-import type { Plugin } from "@opencode-ai/plugin"
-import { loadConfigIfChanged, resolvePromptText } from "./config"
+import { Plugin } from "@opencode/plugin"
+import { hookKinds, loadConfigIfChanged, resolvePromptText } from "./config"
 import { matches } from "./match"
 import { applyRule } from "./apply"
 import { reportError, flushErrors, type ErrorContext } from "./errors"
-import type { ModelLike, ParsedRule } from "./types"
+import type { HookKind, ModelLike, ParsedRule, SystemPart } from "./types"
 
-const plugin: Plugin = async (ctx) => {
-  return {
-    "experimental.chat.system.transform": async (input, output) => {
+/**
+ * Structural view of a V2 session hook event. The SDK's per-hook event types
+ * (SessionContext, SessionCompaction, SessionGenerate, SessionTitle) are all
+ * assignable to this shape; the title event simply carries no agent.
+ */
+interface HookEvent {
+  model: ModelLike
+  agent?: string
+  system: SystemPart[]
+}
+
+export default Plugin.define({
+  id: "opencode-sysprompt-override",
+  async setup(ctx) {
+    const guard = (kind: HookKind) => (event: HookEvent) => {
       try {
-        // input.model has shape { id, providerID, api, ... } per @opencode-ai/sdk Model.
-        // We only need the two narrow fields.
-        const model: ModelLike = {
-          providerID: (input.model as { providerID: string }).providerID,
-          id: (input.model as { id: string }).id,
-        }
-        transform(ctx.directory, model, output)
+        transform(ctx.location.directory, kind, event)
       } catch (err) {
-        // Last-resort guard. Should never trigger because each step has its own try/catch.
+        // Last-resort guard. Each step inside transform has its own handling;
+        // anything that still escapes must never reach the OpenCode runner.
         console.error("[opencode-sysprompt-override] handler crashed:", err)
       }
-    },
-  }
-}
+    }
+    const registrations = [
+      await ctx.session.hook("context", guard("context")),
+      await ctx.session.hook("compaction", guard("compaction")),
+      await ctx.session.hook("generate", guard("generate")),
+      await ctx.session.hook("title", guard("title")),
+    ]
+    return () => {
+      for (const r of registrations) void r.dispose()
+    }
+  },
+})
 
 function transform(
   projectDir: string,
-  model: ModelLike,
-  output: { system: string[] },
+  kind: HookKind,
+  event: HookEvent,
 ): void {
   const loaded = loadConfigIfChanged(projectDir)
   if (!loaded) return
+  if (!hookKinds(loaded.cfg).includes(kind)) return
+
+  const model: ModelLike = {
+    providerID: event.model.providerID,
+    id: event.model.id,
+  }
 
   const errCtx: ErrorContext = {
     logPath: loaded.logPath,
     lenient: loaded.cfg.lenient === true,
     configPath: loaded.path,
-    output,
+    output: event,
     seen: loaded.seen,
     pendingBlocks: [],
   }
@@ -45,7 +67,7 @@ function transform(
     reportError(errCtx, e.code, e.message, e.ruleIndex !== undefined ? { ruleIndex: e.ruleIndex } : {})
   }
 
-  const matched: ParsedRule[] = loaded.parsedRules.filter((r) => matches(r, model))
+  const matched: ParsedRule[] = loaded.parsedRules.filter((r) => matches(r, model, event.agent))
 
   for (const rule of matched) {
     let text: string
@@ -55,7 +77,7 @@ function transform(
       reportError(errCtx, "promptfile-error", String(err), { ruleIndex: rule.index })
       continue
     }
-    applyRule(rule, text, output)
+    applyRule(rule, text, event)
   }
 
   if (matched.length === 0 && loaded.parsedDefault) {
@@ -67,10 +89,8 @@ function transform(
       flushErrors(errCtx)
       return
     }
-    applyRule(loaded.parsedDefault, text, output)
+    applyRule(loaded.parsedDefault, text, event)
   }
 
   flushErrors(errCtx)
 }
-
-export default plugin

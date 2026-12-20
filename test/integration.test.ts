@@ -4,7 +4,7 @@ import { join } from "node:path"
 import * as os from "node:os"
 import { tmpdir } from "node:os"
 import { clearCache } from "../src/config"
-import plugin from "../src/index"
+import pluginDefault from "../src/index"
 
 let tmp: string
 let opencodeDir: string
@@ -20,32 +20,27 @@ function stderrLines(): string[] {
   return errSpy.mock.calls.map((c) => String(c[0]))
 }
 
-const qwen = {
-  providerID: "openrouter",
-  id: "qwen3-coder",
-  api: { id: "qwen3-coder", url: "", npm: "" },
-  name: "Qwen3 Coder",
-  capabilities: {},
-}
+const qwen = { providerID: "openrouter", id: "qwen3-coder" }
+const claude = { providerID: "anthropic", id: "claude-sonnet-4-6" }
+const part = (text: string) => ({ type: "text", text })
+const texts = (system: Array<{ text: string }>) => system.map((p) => p.text)
 
-const claude = {
-  providerID: "anthropic",
-  id: "claude-sonnet-4-6",
-  api: { id: "claude-sonnet-4-6", url: "", npm: "" },
-  name: "Claude",
-  capabilities: {},
-}
+interface Handlers { [kind: string]: (event: any) => void | Promise<void> }
 
-function fakeCtx(directory: string) {
-  return {
-    client: {} as unknown,
-    project: {} as unknown,
-    directory,
-    worktree: directory,
-    experimental_workspace: { register: () => {} },
-    serverUrl: new URL("http://localhost"),
-    $: {} as unknown,
+async function makeHarness(directory: string): Promise<{ handlers: Handlers; cleanup: () => void }> {
+  const handlers: Handlers = {}
+  const ctx = {
+    location: { directory },
+    options: {},
+    session: {
+      hook: async (kind: string, handler: (event: any) => void) => {
+        handlers[kind] = handler
+        return { dispose: async () => { delete handlers[kind] } }
+      },
+    },
   } as any
+  const cleanup = await pluginDefault.setup(ctx)
+  return { handlers, cleanup: cleanup ?? (() => {}) }
 }
 
 beforeEach(() => {
@@ -77,13 +72,10 @@ describe("plugin end-to-end", () => {
         { match: { modelIDGlob: "qwen*" }, mode: "replace", prompt: "QWEN-OVERRIDE" },
       ],
     }))
-    const hooks = await plugin(fakeCtx(tmp))
-    const output = { system: ["original"] }
-    await hooks["experimental.chat.system.transform"]!(
-      { model: qwen } as any,
-      output,
-    )
-    expect(output.system).toEqual(["QWEN-OVERRIDE"])
+    const { handlers } = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system).toEqual([part("QWEN-OVERRIDE")])
   })
 
   it("default fires when no explicit rule matched", async () => {
@@ -93,13 +85,10 @@ describe("plugin end-to-end", () => {
         { match: { modelIDGlob: "qwen*" }, mode: "replace", prompt: "QWEN" },
       ],
     }))
-    const hooks = await plugin(fakeCtx(tmp))
-    const output = { system: ["original"] }
-    await hooks["experimental.chat.system.transform"]!(
-      { model: claude } as any,
-      output,
-    )
-    expect(output.system).toEqual(["original", "DEFAULT"])
+    const { handlers } = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: claude, agent: "build", system })
+    expect(system).toEqual([part("original"), part("DEFAULT")])
   })
 
   it("replace then append: both apply in declared order", async () => {
@@ -109,13 +98,10 @@ describe("plugin end-to-end", () => {
         { match: {}, mode: "append", prompt: "APPENDED" },
       ],
     }))
-    const hooks = await plugin(fakeCtx(tmp))
-    const output = { system: ["original"] }
-    await hooks["experimental.chat.system.transform"]!(
-      { model: qwen } as any,
-      output,
-    )
-    expect(output.system).toEqual(["REPLACED", "APPENDED"])
+    const { handlers } = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system).toEqual([part("REPLACED"), part("APPENDED")])
   })
 
   it("fail-loud: missing promptFile injects error block and writes log", async () => {
@@ -125,14 +111,11 @@ describe("plugin end-to-end", () => {
         { match: {}, mode: "append", prompt: "VALID" },
       ],
     }))
-    const hooks = await plugin(fakeCtx(tmp))
-    const output = { system: ["original"] }
-    await hooks["experimental.chat.system.transform"]!(
-      { model: qwen } as any,
-      output,
-    )
-    expect(output.system[0]).toContain("<SYSTEM POLICY ERROR")
-    expect(output.system).toContain("VALID")
+    const { handlers } = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system[0]!.text).toContain("<SYSTEM POLICY ERROR")
+    expect(texts(system)).toContain("VALID")
     expect(existsSync(logPath)).toBe(true)
     const entry = JSON.parse(readFileSync(logPath, "utf8").trim().split("\n")[0]!)
     expect(entry.code).toBe("promptfile-error")
@@ -153,14 +136,11 @@ describe("plugin end-to-end", () => {
         { match: {}, mode: "append", prompt: "VALID" },
       ],
     }))
-    const hooks = await plugin(fakeCtx(tmp))
-    const output = { system: ["original"] }
-    await hooks["experimental.chat.system.transform"]!(
-      { model: qwen } as any,
-      output,
-    )
-    expect(output.system.some((s) => s.startsWith("<SYSTEM POLICY ERROR"))).toBe(false)
-    expect(output.system).toContain("VALID")
+    const { handlers } = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system.some((p) => p.text.startsWith("<SYSTEM POLICY ERROR"))).toBe(false)
+    expect(texts(system)).toContain("VALID")
     expect(existsSync(logPath)).toBe(true)
     // Lenient suppresses the block but NOT the stderr report.
     expect(stderrLines().some((l) => l.includes("code=promptfile-error"))).toBe(true)
@@ -168,45 +148,106 @@ describe("plugin end-to-end", () => {
 
   it("malformed JSON: fail-loud injects error block, no rules applied", async () => {
     writeFileSync(configPath, "{ not valid json")
-    const hooks = await plugin(fakeCtx(tmp))
-    const output = { system: ["original"] }
-    await hooks["experimental.chat.system.transform"]!(
-      { model: qwen } as any,
-      output,
-    )
-    expect(output.system[0]).toContain("<SYSTEM POLICY ERROR")
-    expect(output.system[0]).toContain("config-malformed")
+    const { handlers } = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system[0]!.text).toContain("<SYSTEM POLICY ERROR")
+    expect(system[0]!.text).toContain("config-malformed")
     // original is preserved at position 1
-    expect(output.system).toContain("original")
+    expect(texts(system)).toContain("original")
     // and the config-malformed error reached stderr as a structured line
     expect(stderrLines().some((l) => l.includes("code=config-malformed"))).toBe(true)
   })
 
   it("default does not fire when an explicit rule matched but failed to resolve promptFile", async () => {
     writeFileSync(configPath, JSON.stringify({
-      lenient: true,  // suppress visible error block so we can assert cleanly on output.system
+      lenient: true,  // suppress visible error block so we can assert cleanly on system
       default: { mode: "append", prompt: "DEFAULT-SHOULD-NOT-APPEAR" },
       rules: [
         { match: { modelIDGlob: "qwen*" }, mode: "replace", promptFile: "./missing.md" },
       ],
     }))
-    const hooks = await plugin(fakeCtx(tmp))
-    const output = { system: ["original"] }
-    await hooks["experimental.chat.system.transform"]!(
-      { model: qwen } as any,
-      output,
-    )
-    expect(output.system).not.toContain("DEFAULT-SHOULD-NOT-APPEAR")
-    expect(output.system).toEqual(["original"])
+    const { handlers } = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(texts(system)).not.toContain("DEFAULT-SHOULD-NOT-APPEAR")
+    expect(system).toEqual([part("original")])
   })
 
   it("no config file: silent no-op", async () => {
-    const hooks = await plugin(fakeCtx(tmp))
-    const output = { system: ["original"] }
-    await hooks["experimental.chat.system.transform"]!(
-      { model: qwen } as any,
-      output,
-    )
-    expect(output.system).toEqual(["original"])
+    const { handlers } = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system).toEqual([part("original")])
+  })
+
+  it("old-style V1 config works unchanged", async () => {
+    writeFileSync(configPath, JSON.stringify({
+      lenient: false,
+      default: { mode: "append", prompt: "DEFAULT" },
+      rules: [
+        { match: { providerID: "openrouter", modelIDGlob: "qwen*" }, mode: "append", position: "end", prompt: "QWEN-RULE" },
+      ],
+    }))
+    const { handlers } = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system).toEqual([part("original"), part("QWEN-RULE")])
+    // claude matches no rule, so the default applies
+    const system2 = [part("original")]
+    await handlers["context"]!({ model: claude, agent: "build", system: system2 })
+    expect(system2).toEqual([part("original"), part("DEFAULT")])
+  })
+
+  it("agent rule skips title requests", async () => {
+    writeFileSync(configPath, JSON.stringify({
+      rules: [{ match: { agent: "build" }, mode: "append", prompt: "BUILD-ONLY" }],
+    }))
+    const { handlers } = await makeHarness(tmp)
+    // the title hook carries no agent, so the agent-matched rule must not fire
+    const titleSystem = [part("original")]
+    await handlers["title"]!({ model: qwen, system: titleSystem })
+    expect(titleSystem).toEqual([part("original")])
+    // the context hook carries agent "build", so the rule fires
+    const ctxSystem = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system: ctxSystem })
+    expect(ctxSystem).toEqual([part("original"), part("BUILD-ONLY")])
+  })
+
+  it("hooks filtering: config hooks limits which kinds fire", async () => {
+    writeFileSync(configPath, JSON.stringify({
+      hooks: ["generate"],
+      rules: [{ match: {}, mode: "append", prompt: "GEN-ONLY" }],
+    }))
+    const { handlers } = await makeHarness(tmp)
+    const ctxSystem = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system: ctxSystem })
+    expect(ctxSystem).toEqual([part("original")])
+    const genSystem = [part("original")]
+    await handlers["generate"]!({ model: qwen, agent: "build", system: genSystem })
+    expect(genSystem).toEqual([part("original"), part("GEN-ONLY")])
+  })
+
+  it("mutates the system array in place", async () => {
+    writeFileSync(configPath, JSON.stringify({
+      rules: [{ match: {}, mode: "append", prompt: "ADDED" }],
+    }))
+    const { handlers } = await makeHarness(tmp)
+    const system = [part("original")]
+    const arr = system
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system).toBe(arr)
+    expect(system.length).toBe(2)
+  })
+
+  it("handler guard catches malformed events", async () => {
+    writeFileSync(configPath, JSON.stringify({
+      rules: [{ match: {}, mode: "append", prompt: "X" }],
+    }))
+    const { handlers } = await makeHarness(tmp)
+    // event missing `model` — transform throws inside the guard, never out of it
+    await handlers["context"]!({ system: [] })
+    const line = stderrLines().find((l) => l.includes("handler crashed"))
+    expect(line).toBeDefined()
   })
 })
