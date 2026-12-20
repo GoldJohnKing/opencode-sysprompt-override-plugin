@@ -119,7 +119,7 @@ The config is strict JSON. No comments and no trailing commas. Comment stripping
 
 ```json
 {
-  "$schema": "./node_modules/@goldjohnking/opencode-sysprompt-override/schemas/system-prompts.schema.json",
+  "$schema": "https://raw.githubusercontent.com/GoldJohnKing/opencode-sysprompt-override-plugin/v2/schemas/system-prompts.schema.json",
   "lenient": false,
   "hooks": ["context"],
   "default": {
@@ -204,6 +204,8 @@ Set `"lenient": true` to skip that block. Lenient governs only the block. The fi
 4. All four session hooks (`context`, `compaction`, `generate`, `title`) are registered at load. Each request consults the config's `hooks` list, so edits to `hooks` take effect on the next request. No restart is needed.
 5. `title` requests carry no agent, so a rule that sets `agent` or `agentGlob` never fires on them.
 6. The hook sees every session in the server, including subagent child sessions. Use `match.agent` when a rule must apply only to a specific agent.
+7. Compared with the OpenCode 1 plugin, rules no longer reach auxiliary requests by default. The V1 hook fired on every model call; the V2 default covers only the agent loop. Add other kinds to `hooks` when a rule must reach them.
+8. Rules without an `agent` field, and the `default` rule, apply to every request kind listed in `hooks`. Once you list `title`, `compaction`, or `generate`, those requests receive the rules too.
 
 ## Development
 
