@@ -6,6 +6,8 @@ export interface MatchSpec {
   providerIDGlob?: string
   modelID?: string
   modelIDGlob?: string
+  agent?: string
+  agentGlob?: string
 }
 
 export interface Rule {
@@ -38,8 +40,10 @@ export interface ErrorEvent {
 export interface CompiledMatch {
   providerID?: string
   modelID?: string
+  agent?: string
   providerIDRegex?: RegExp
   modelIDRegex?: RegExp
+  agentRegex?: RegExp
 }
 
 export interface ParsedRule {

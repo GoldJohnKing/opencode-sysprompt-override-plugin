@@ -59,3 +59,36 @@ describe("matches", () => {
     expect(matches(r2, qwen)).toBe(false)
   })
 })
+
+describe("agent matching", () => {
+  const build: ModelLike = { providerID: "openrouter", id: "qwen3-coder" }
+
+  it("exact agent matches", () => {
+    const r = makeRule({ agent: "build" })
+    expect(matches(r, build, "build")).toBe(true)
+    expect(matches(r, build, "explore")).toBe(false)
+  })
+
+  it("agentGlob matches via glob", () => {
+    const r = makeRule({ agentGlob: "b*" })
+    expect(matches(r, build, "build")).toBe(true)
+    expect(matches(r, build, "explore")).toBe(false)
+  })
+
+  it("agent combines with model fields by AND", () => {
+    const r = makeRule({ modelID: "qwen3-coder", agent: "build" })
+    expect(matches(r, build, "build")).toBe(true)
+    expect(matches(r, build, "explore")).toBe(false)
+    expect(matches(r, { providerID: "openrouter", id: "other" }, "build")).toBe(false)
+  })
+
+  it("agent-set rule never matches when agent is undefined", () => {
+    const r = makeRule({ agent: "build" })
+    expect(matches(r, build, undefined)).toBe(false)
+  })
+
+  it("rule without agent fields matches when agent is undefined", () => {
+    const r = makeRule({ modelIDGlob: "qwen*" })
+    expect(matches(r, build, undefined)).toBe(true)
+  })
+})
