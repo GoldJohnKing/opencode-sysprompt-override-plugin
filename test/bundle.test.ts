@@ -74,6 +74,7 @@ beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "bundle-smoke-"))
   fakeHome = mkdtempSync(join(tmpdir(), "bundle-smoke-home-"))
   homedirSpy = spyOn(os, "homedir").mockReturnValue(fakeHome)
+  delete process.env.OPENCODE_SYSTEM_PROMPT_CONFIG
   opencodeDir = join(tmp, ".opencode")
   mkdirSync(opencodeDir, { recursive: true })
   configPath = join(opencodeDir, "system-prompts.json")

@@ -28,12 +28,17 @@ export default Plugin.define({
         console.error("[opencode-sysprompt-override] handler crashed:", err)
       }
     }
-    const registrations = [
-      await ctx.session.hook("context", guard("context")),
-      await ctx.session.hook("compaction", guard("compaction")),
-      await ctx.session.hook("generate", guard("generate")),
-      await ctx.session.hook("title", guard("title")),
-    ]
+    const registrations: Array<{ dispose: () => Promise<void> }> = []
+    try {
+      registrations.push(await ctx.session.hook("context", guard("context")))
+      registrations.push(await ctx.session.hook("compaction", guard("compaction")))
+      registrations.push(await ctx.session.hook("generate", guard("generate")))
+      registrations.push(await ctx.session.hook("title", guard("title")))
+    } catch (err) {
+      // A partial registration must not stay live when a later one fails.
+      for (const r of registrations) void r.dispose()
+      throw err
+    }
     return () => {
       for (const r of registrations) void r.dispose()
     }

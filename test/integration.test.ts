@@ -245,10 +245,71 @@ describe("plugin end-to-end", () => {
     }))
     const { handlers } = await makeHarness(tmp)
     const system = [part("original")]
-    const arr = system
-    await handlers["context"]!({ model: qwen, agent: "build", system })
-    expect(system).toBe(arr)
+    const event = { model: qwen, agent: "build", system }
+    await handlers["context"]!(event)
+    // the handler must mutate the array it was given, never reassign event.system
+    expect(event.system).toBe(system)
     expect(system.length).toBe(2)
+  })
+
+  it("hooks-invalid: fail-loud block on context, rule still applies", async () => {
+    writeFileSync(configPath, JSON.stringify({
+      hooks: "context",
+      rules: [{ match: {}, mode: "append", prompt: "VALID" }],
+    }))
+    const { handlers } = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system[0]!.text).toContain("<SYSTEM POLICY ERROR")
+    expect(system[0]!.text).toContain("hooks-invalid")
+    expect(texts(system)).toContain("VALID")
+    expect(stderrLines().some((l) => l.includes("code=hooks-invalid"))).toBe(true)
+  })
+
+  it("cleanup disposes all registered hooks", async () => {
+    writeFileSync(configPath, JSON.stringify({ rules: [] }))
+    const { handlers, cleanup } = await makeHarness(tmp)
+    expect(Object.keys(handlers).length).toBe(4)
+    cleanup()
+    expect(Object.keys(handlers).length).toBe(0)
+  })
+
+  it("compaction handler applies rules when hooks lists compaction", async () => {
+    writeFileSync(configPath, JSON.stringify({
+      hooks: ["compaction"],
+      rules: [{ match: {}, mode: "append", prompt: "COMPACT-ONLY" }],
+    }))
+    const { handlers } = await makeHarness(tmp)
+    const ctxSystem = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system: ctxSystem })
+    expect(ctxSystem).toEqual([part("original")])
+    const compSystem = [part("original")]
+    await handlers["compaction"]!({ model: qwen, agent: "build", system: compSystem })
+    expect(compSystem).toEqual([part("original"), part("COMPACT-ONLY")])
+  })
+
+  it("setup failure disposes already-registered hooks", async () => {
+    writeFileSync(configPath, JSON.stringify({ rules: [] }))
+    const handlers: Record<string, (event: any) => void | Promise<void>> = {}
+    const registrations: Array<{ disposed: boolean; dispose: () => Promise<void> }> = []
+    const ctx = {
+      location: { directory: tmp },
+      options: {},
+      session: {
+        hook: async (kind: string, handler: (event: any) => void) => {
+          if (kind === "compaction") throw new Error("boom")
+          handlers[kind] = handler
+          const reg = { disposed: false, dispose: async () => { reg.disposed = true; delete handlers[kind] } }
+          registrations.push(reg)
+          return reg
+        },
+      },
+    } as any
+    await expect(pluginDefault.setup(ctx)).rejects.toThrow("boom")
+    // context registered before compaction threw; it must be disposed again
+    expect(registrations.length).toBe(1)
+    expect(registrations[0]!.disposed).toBe(true)
+    expect(Object.keys(handlers).length).toBe(0)
   })
 
   it("handler guard catches malformed events", async () => {
