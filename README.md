@@ -152,7 +152,7 @@ The config is strict JSON. No comments and no trailing commas. Comment stripping
 **Root:**
 
 - `lenient` (boolean, default `false`) — see "Error model" below.
-- `hooks` (array, default `["context"]`) — which OpenCode session hooks the plugin acts on. Allowed values: `context`, `compaction`, `generate`, `title`. The default touches only the agent loop.
+- `hooks` (array, default `["context"]`) — which OpenCode session hooks the plugin acts on. Allowed values: `context`, `compaction`, `generate`, `title`. The default touches only the agent loop. An empty array disables the plugin on every request kind.
 - `default` — rule applied when no explicit rule matched. It has no `match` field.
 - `rules` — ordered list of rules.
 

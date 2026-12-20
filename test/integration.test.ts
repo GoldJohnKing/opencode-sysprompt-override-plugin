@@ -228,6 +228,17 @@ describe("plugin end-to-end", () => {
     expect(genSystem).toEqual([part("original"), part("GEN-ONLY")])
   })
 
+  it("hooks: [] disables the plugin on every hook kind", async () => {
+    writeFileSync(configPath, JSON.stringify({
+      hooks: [],
+      rules: [{ match: {}, mode: "append", prompt: "NEVER" }],
+    }))
+    const { handlers } = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system).toEqual([part("original")])
+  })
+
   it("mutates the system array in place", async () => {
     writeFileSync(configPath, JSON.stringify({
       rules: [{ match: {}, mode: "append", prompt: "ADDED" }],

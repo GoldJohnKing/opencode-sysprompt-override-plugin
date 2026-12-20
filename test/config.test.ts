@@ -213,4 +213,11 @@ describe("hooks field", () => {
     const loaded = loadConfigIfChanged(tmp)!
     expect(hookKinds(loaded.cfg)).toEqual(["context"])
   })
+
+  it("empty hooks array is kept and means no hooks", () => {
+    writeFileSync(configPath, JSON.stringify({ hooks: [], rules: [] }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors.length).toBe(0)
+    expect(hookKinds(loaded.cfg)).toEqual([])
+  })
 })

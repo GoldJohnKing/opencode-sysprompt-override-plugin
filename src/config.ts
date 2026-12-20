@@ -145,10 +145,11 @@ const VALID_HOOKS: readonly HookKind[] = ["context", "compaction", "generate", "
 
 /**
  * Which session hooks the plugin acts on. Falls back to the default when the
- * config's hooks field is missing, empty, or was invalidated at load time.
+ * config's hooks field is missing or was invalidated at load time. An empty
+ * array is honored: it disables the plugin on every request kind.
  */
 export function hookKinds(cfg: Config): HookKind[] {
-  if (Array.isArray(cfg.hooks) && cfg.hooks.length > 0) return cfg.hooks
+  if (Array.isArray(cfg.hooks)) return cfg.hooks
   return ["context"]
 }
 
