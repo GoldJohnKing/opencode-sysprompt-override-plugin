@@ -171,6 +171,29 @@ describe("flushErrors deferred injection", () => {
   })
 })
 
+describe("dedupeKey override", () => {
+  it("different dedupeKeys report separately", () => {
+    const ctx = makeCtx(false)
+    reportError(ctx, "entry-sync-error", "get failed", { dedupeKey: "get:ses1" })
+    reportError(ctx, "entry-sync-error", "get failed", { dedupeKey: "get:ses2" })
+    expect(errSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it("same dedupeKey reports once", () => {
+    const ctx = makeCtx(false)
+    reportError(ctx, "entry-sync-error", "m", { dedupeKey: "get:ses1" })
+    reportError(ctx, "entry-sync-error", "m", { dedupeKey: "get:ses1" })
+    expect(errSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("dedupeKey does not disturb the default keying", () => {
+    const ctx = makeCtx(false)
+    reportError(ctx, "rule-invalid", "m", { ruleIndex: 1 })
+    reportError(ctx, "rule-invalid", "m", { ruleIndex: 1 })
+    expect(errSpy).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe("errors without a system target (entry mode)", () => {
   it("logs and reports to stderr but injects no block", () => {
     const ctx: ErrorContext = {

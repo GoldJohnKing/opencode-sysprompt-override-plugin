@@ -21,7 +21,13 @@ export default Plugin.define({
   id: "opencode-sysprompt-override",
   async setup(ctx) {
     // The delivery mode is fixed at load time, like the hooks field.
-    const initial = loadConfigIfChanged(ctx.location.directory)
+    const initial = (() => {
+      try {
+        return loadConfigIfChanged(ctx.location.directory)
+      } catch {
+        return null
+      }
+    })()
     if (deliveryOf(initial?.cfg ?? {}) === "entry") {
       return setupEntryMode(ctx)
     }

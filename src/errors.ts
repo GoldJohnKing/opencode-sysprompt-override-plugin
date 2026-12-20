@@ -39,10 +39,12 @@ export function reportError(
   ctx: ErrorContext,
   code: string,
   message: string,
-  opts: { ruleIndex?: number; path?: string } = {},
+  opts: { ruleIndex?: number; path?: string; dedupeKey?: string } = {},
 ): void {
   const path = opts.path ?? ctx.configPath
-  const dedupeKey = `${code}|${path ?? ""}|${opts.ruleIndex ?? ""}`
+  const dedupeKey = opts.dedupeKey !== undefined
+    ? `${code}|dedupe:${opts.dedupeKey}`
+    : `${code}|${path ?? ""}|${opts.ruleIndex ?? ""}`
   const firstTime = !ctx.seen.has(dedupeKey)
 
   if (firstTime) {
