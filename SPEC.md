@@ -1,5 +1,12 @@
 # opencode System-Prompt Override Plugin — Build Spec
 
+> Historical record: this is the OpenCode 1 (V1) build spec, kept for reference.
+> It describes the V1 plugin API — `experimental.chat.system.transform`,
+> `system: string[]`, `@opencode-ai/plugin`, `.opencode/plugin/` — and no
+> longer matches this repository. The OpenCode 2 port is specified in
+> `docs/superpowers/specs/2026-12-20-v2-port-design.md` and planned in
+> `docs/superpowers/plans/2026-12-20-v2-port.md`.
+
 ## Goal
 
 Build an opencode plugin that lets a user supply custom system prompts per model via a config file. The plugin must support two modes per entry: **append** (add to the existing system prompt) and **replace** (wipe the default and use ours). Different entries can target different `providerID` / model-id pairs, including custom/user-defined models.
