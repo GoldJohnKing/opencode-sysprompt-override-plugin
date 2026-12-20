@@ -1,4 +1,4 @@
-.PHONY: install test build smoke-bundle smoke-mock smoke-live ci clean publish
+.PHONY: install test build smoke-bundle smoke-mock ci clean publish
 
 install:
 	bun install
@@ -15,9 +15,6 @@ smoke-bundle: build
 
 smoke-mock:
 	bun scripts/smoke-mock.ts
-
-smoke-live:
-	bun scripts/smoke-live.ts
 
 ci: install test build smoke-bundle
 
