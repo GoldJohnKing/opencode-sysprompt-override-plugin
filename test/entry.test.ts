@@ -1,0 +1,254 @@
+import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test"
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, utimesSync } from "node:fs"
+import { join } from "node:path"
+import * as os from "node:os"
+import { tmpdir } from "node:os"
+import { clearCache } from "../src/config"
+import { syncSession, setupEntryMode, type EntryContext, type SessionInfoLike } from "../src/entry"
+
+let tmp: string
+let opencodeDir: string
+let configPath: string
+let fakeHome: string
+let homedirSpy: ReturnType<typeof spyOn>
+let errSpy: ReturnType<typeof spyOn>
+
+interface Recorded {
+  subscribeCalls: number
+  subscribedTypes: string[] | null
+  abortSignal: AbortSignal | null
+  promptHandler: ((event: { sessionID: string }) => Promise<void> | void) | null
+  promptDisposed: boolean
+  gets: string[]
+  lists: string[]
+  puts: Array<{ sessionID: string; key: string; value: string }>
+  removes: Array<{ sessionID: string; key: string }>
+  entriesBySession: Map<string, Array<{ key: string; value: unknown }>>
+  sessions: Map<string, SessionInfoLike>
+  failGet: boolean
+}
+
+function makeCtx(directory: string): { ctx: EntryContext; rec: Recorded } {
+  const rec: Recorded = {
+    subscribeCalls: 0,
+    subscribedTypes: null,
+    abortSignal: null,
+    promptHandler: null,
+    promptDisposed: false,
+    gets: [],
+    lists: [],
+    puts: [],
+    removes: [],
+    entriesBySession: new Map(),
+    sessions: new Map(),
+    failGet: false,
+  }
+  const ctx: EntryContext = {
+    location: { directory },
+    event: {
+      subscribe: (opts?: { types?: string[]; signal?: AbortSignal }) => {
+        rec.subscribeCalls++
+        rec.subscribedTypes = opts?.types ?? null
+        rec.abortSignal = opts?.signal ?? null
+        return (async function* () {})()
+      },
+    },
+    session: {
+      get: async (input: { sessionID: string }) => {
+        if (rec.failGet) throw new Error("get failed")
+        rec.gets.push(input.sessionID)
+        const info = rec.sessions.get(input.sessionID)
+        if (info === undefined) throw new Error("no such session: " + input.sessionID)
+        return info
+      },
+      hook: async (_name: "prompt", handler: (event: { sessionID: string }) => Promise<void> | void) => {
+        rec.promptHandler = handler
+        return { dispose: async () => { rec.promptDisposed = true } }
+      },
+      instructions: {
+        entry: {
+          list: async (input: { sessionID: string }) => {
+            rec.lists.push(input.sessionID)
+            return [...(rec.entriesBySession.get(input.sessionID) ?? [])]
+          },
+          put: async (input: { sessionID: string; key: string; value: string }) => {
+            rec.puts.push({ ...input })
+            const arr = rec.entriesBySession.get(input.sessionID) ?? []
+            const existing = arr.find((e) => e.key === input.key)
+            if (existing !== undefined) existing.value = input.value
+            else arr.push({ key: input.key, value: input.value })
+            rec.entriesBySession.set(input.sessionID, arr)
+          },
+          remove: async (input: { sessionID: string; key: string }) => {
+            rec.removes.push({ ...input })
+            const arr = rec.entriesBySession.get(input.sessionID) ?? []
+            const i = arr.findIndex((e) => e.key === input.key)
+            if (i >= 0) arr.splice(i, 1)
+            rec.entriesBySession.set(input.sessionID, arr)
+          },
+        },
+      },
+    },
+  }
+  return { ctx, rec }
+}
+
+function setConfig(cfg: object, opts: { bump?: boolean } = {}) {
+  writeFileSync(configPath, JSON.stringify(cfg))
+  if (opts.bump) {
+    const future = new Date(Date.now() + 5000)
+    utimesSync(configPath, future, future)
+  }
+}
+
+const qwenSession: SessionInfoLike = { agent: "build", model: { providerID: "openrouter", id: "qwen3-coder" } }
+const claudeSession: SessionInfoLike = { agent: "build", model: { providerID: "anthropic", id: "claude-sonnet-4-6" } }
+
+function stderrLines(): string[] {
+  return errSpy.mock.calls.map((c) => String(c[0]))
+}
+
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), "entry-test-"))
+  fakeHome = mkdtempSync(join(tmpdir(), "entry-test-home-"))
+  homedirSpy = spyOn(os, "homedir").mockReturnValue(fakeHome)
+  opencodeDir = join(tmp, ".opencode")
+  mkdirSync(opencodeDir, { recursive: true })
+  configPath = join(opencodeDir, "system-prompts.json")
+  clearCache()
+  delete process.env.OPENCODE_SYSTEM_PROMPT_CONFIG
+  errSpy = spyOn(console, "error").mockImplementation(() => {})
+})
+
+afterEach(() => {
+  rmSync(tmp, { recursive: true, force: true })
+  rmSync(fakeHome, { recursive: true, force: true })
+  homedirSpy.mockRestore()
+  clearCache()
+  errSpy.mockRestore()
+})
+
+describe("syncSession", () => {
+  it("matching rule puts the resolved text under its key", async () => {
+    setConfig({ rules: [{ match: { providerID: "openrouter", modelID: "qwen3-coder" }, mode: "append", prompt: "RULE-TEXT" }] })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses1", qwenSession)
+    await syncSession(ctx, "ses1")
+    expect(rec.puts).toEqual([{ sessionID: "ses1", key: "sysprompt-override.0", value: "RULE-TEXT" }])
+  })
+
+  it("multiple matching rules each get an entry", async () => {
+    setConfig({ rules: [
+      { match: { providerID: "openrouter" }, mode: "append", prompt: "A" },
+      { match: { agent: "build" }, mode: "append", prompt: "B" },
+    ] })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses1", qwenSession)
+    await syncSession(ctx, "ses1")
+    expect(rec.puts.map((p) => p.key)).toEqual(["sysprompt-override.0", "sysprompt-override.1"])
+  })
+
+  it("default fires only when no explicit rule matched", async () => {
+    setConfig({
+      default: { mode: "append", prompt: "DEFAULT-TEXT" },
+      rules: [{ match: { providerID: "openrouter" }, mode: "append", prompt: "RULE" }],
+    })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses-claude", claudeSession)
+    await syncSession(ctx, "ses-claude")
+    expect(rec.puts).toEqual([{ sessionID: "ses-claude", key: "sysprompt-override.default", value: "DEFAULT-TEXT" }])
+    // a matching session gets only the rule, not the default
+    rec.sessions.set("ses-qwen", qwenSession)
+    await syncSession(ctx, "ses-qwen")
+    expect(rec.puts.filter((p) => p.sessionID === "ses-qwen")).toEqual([{ sessionID: "ses-qwen", key: "sysprompt-override.0", value: "RULE" }])
+  })
+
+  it("promptFile failure reports and skips that rule", async () => {
+    setConfig({ rules: [
+      { match: { providerID: "openrouter" }, mode: "append", promptFile: "./missing.md" },
+      { match: {}, mode: "append", prompt: "VALID" },
+    ] })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses1", qwenSession)
+    await syncSession(ctx, "ses1")
+    expect(rec.puts.map((p) => p.key)).toEqual(["sysprompt-override.1"])
+    expect(stderrLines().some((l) => l.includes("code=promptfile-error"))).toBe(true)
+  })
+
+  it("model switch away removes the stale entry", async () => {
+    setConfig({ rules: [{ match: { providerID: "openrouter" }, mode: "append", prompt: "A" }] })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses1", qwenSession)
+    await syncSession(ctx, "ses1")
+    expect(rec.puts.length).toBe(1)
+    rec.sessions.set("ses1", claudeSession)
+    await syncSession(ctx, "ses1")
+    expect(rec.removes).toEqual([{ sessionID: "ses1", key: "sysprompt-override.0" }])
+  })
+
+  it("foreign entry keys are untouched", async () => {
+    setConfig({ rules: [{ match: {}, mode: "append", prompt: "A" }] })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses1", qwenSession)
+    rec.entriesBySession.set("ses1", [{ key: "other-source", value: "keep me" }])
+    await syncSession(ctx, "ses1")
+    expect(rec.removes).toEqual([])
+    expect(rec.entriesBySession.get("ses1")!.some((e) => e.key === "other-source")).toBe(true)
+    expect(rec.puts.map((p) => p.key)).toEqual(["sysprompt-override.0"])
+  })
+
+  it("no config file: sync makes no API calls", async () => {
+    const { ctx, rec } = makeCtx(tmp)
+    await syncSession(ctx, "ses1")
+    expect(rec.gets.length).toBe(0)
+    expect(rec.lists.length).toBe(0)
+    expect(rec.puts.length).toBe(0)
+    expect(rec.removes.length).toBe(0)
+  })
+
+  it("subagent session matches by its own model and agent", async () => {
+    setConfig({ rules: [{ match: { agent: "explore", providerID: "openrouter" }, mode: "append", prompt: "SUB" }] })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses-child", { agent: "explore", model: { providerID: "openrouter", id: "any-model" } })
+    await syncSession(ctx, "ses-child")
+    expect(rec.puts).toEqual([{ sessionID: "ses-child", key: "sysprompt-override.0", value: "SUB" }])
+    rec.sessions.set("ses-main", qwenSession)
+    await syncSession(ctx, "ses-main")
+    expect(rec.puts.filter((p) => p.sessionID === "ses-main").length).toBe(0)
+  })
+
+  it("session.get failure reports entry-sync-error and does not throw", async () => {
+    setConfig({ rules: [{ match: {}, mode: "append", prompt: "A" }] })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.failGet = true
+    await expect(syncSession(ctx, "ses1")).resolves.toBeUndefined()
+    expect(stderrLines().some((l) => l.includes("code=entry-sync-error"))).toBe(true)
+    expect(rec.lists.length).toBe(0)
+  })
+})
+
+describe("setupEntryMode", () => {
+  it("subscribes to the three events and registers the prompt hook; cleanup disposes both", async () => {
+    setConfig({ rules: [] })
+    const { ctx, rec } = makeCtx(tmp)
+    const cleanup = await setupEntryMode(ctx)
+    expect(rec.subscribedTypes).toEqual(["session.created", "session.model.selected", "session.agent.selected"])
+    expect(rec.promptHandler).not.toBeNull()
+    cleanup()
+    expect(rec.promptDisposed).toBe(true)
+    expect(rec.abortSignal?.aborted).toBe(true)
+  })
+
+  it("prompt admission re-syncs changed values", async () => {
+    setConfig({ rules: [{ match: { providerID: "openrouter" }, mode: "append", prompt: "V1" }] })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses1", qwenSession)
+    await setupEntryMode(ctx)
+    await syncSession(ctx, "ses1")
+    expect(rec.puts.filter((p) => p.value === "V1").length).toBe(1)
+    // edit the rule text; the prompt handler must push the new value before the next turn
+    setConfig({ rules: [{ match: { providerID: "openrouter" }, mode: "append", prompt: "V2" }] }, { bump: true })
+    await rec.promptHandler!({ sessionID: "ses1" })
+    expect(rec.puts.some((p) => p.value === "V2")).toBe(true)
+  })
+})

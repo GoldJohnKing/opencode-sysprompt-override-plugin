@@ -1,0 +1,165 @@
+import { loadConfigIfChanged, resolvePromptText, type LoadedConfig } from "./config"
+import { matches } from "./match"
+import { reportError, flushErrors, type ErrorContext } from "./errors"
+import type { ModelLike, ParsedRule } from "./types"
+
+const KEY_PREFIX = "sysprompt-override."
+const DEFAULT_KEY = KEY_PREFIX + "default"
+
+const SYNC_EVENT_TYPES = ["session.created", "session.model.selected", "session.agent.selected"]
+
+export interface SessionInfoLike {
+  agent?: string
+  model?: { providerID: string; id: string; variant?: string }
+}
+
+export interface EntryContext {
+  location: { directory: string }
+  event: {
+    subscribe(opts?: { types?: string[]; signal?: AbortSignal }): AsyncIterable<{ type: string; data?: { sessionID?: string } }>
+  }
+  session: {
+    get(input: { sessionID: string }): Promise<SessionInfoLike>
+    hook(
+      name: "prompt",
+      handler: (event: { sessionID: string }) => Promise<void> | void,
+    ): Promise<{ dispose: () => Promise<void> }>
+    instructions: {
+      entry: {
+        list(input: { sessionID: string }): Promise<Array<{ key: string; value: unknown }>>
+        put(input: { sessionID: string; key: string; value: string }): Promise<void>
+        remove(input: { sessionID: string; key: string }): Promise<void>
+      }
+    }
+  }
+}
+
+function makeErrorContext(loaded: LoadedConfig): ErrorContext {
+  return {
+    logPath: loaded.logPath,
+    lenient: loaded.cfg.lenient === true,
+    configPath: loaded.path,
+    seen: loaded.seen,
+    pendingBlocks: [],
+  }
+}
+
+/**
+ * Evaluates the rules against one session's model and agent and reconciles
+ * this plugin's instruction entries for that session: put new or changed
+ * values, remove stale keys, never touch entries outside the
+ * "sysprompt-override." prefix. Never throws.
+ */
+export async function syncSession(ctx: EntryContext, sessionID: string): Promise<void> {
+  const loaded = loadConfigIfChanged(ctx.location.directory)
+  if (!loaded) return
+
+  const errCtx = makeErrorContext(loaded)
+
+  let info: SessionInfoLike
+  try {
+    info = await ctx.session.get({ sessionID })
+  } catch (err) {
+    reportError(errCtx, "entry-sync-error", String(err))
+    flushErrors(errCtx)
+    return
+  }
+
+  // A session without a model cannot match anything yet; model.selected
+  // will fire and re-sync once a model is chosen.
+  if (info.model === undefined) return
+
+  const model: ModelLike = {
+    providerID: info.model.providerID,
+    id: info.model.id,
+    ...(info.model.variant !== undefined ? { variant: info.model.variant } : {}),
+  }
+
+  for (const e of loaded.errors) {
+    reportError(errCtx, e.code, e.message, e.ruleIndex !== undefined ? { ruleIndex: e.ruleIndex } : {})
+  }
+
+  const matched: ParsedRule[] = loaded.parsedRules.filter((r) => matches(r, model, info.agent))
+
+  const desired = new Map<string, string>()
+  if (matched.length > 0) {
+    for (const rule of matched) {
+      try {
+        desired.set(KEY_PREFIX + rule.index, resolvePromptText(rule, loaded.dir))
+      } catch (err) {
+        reportError(errCtx, "promptfile-error", String(err), { ruleIndex: rule.index })
+      }
+    }
+  } else if (loaded.parsedDefault) {
+    try {
+      desired.set(DEFAULT_KEY, resolvePromptText(loaded.parsedDefault, loaded.dir))
+    } catch (err) {
+      reportError(errCtx, "default-promptfile-error", String(err))
+    }
+  }
+
+  let current: Array<{ key: string; value: unknown }> = []
+  try {
+    current = (await ctx.session.instructions.entry.list({ sessionID })).filter((e) => e.key.startsWith(KEY_PREFIX))
+  } catch (err) {
+    reportError(errCtx, "entry-sync-error", String(err))
+    flushErrors(errCtx)
+    return
+  }
+
+  for (const [key, value] of desired) {
+    const existing = current.find((e) => e.key === key)
+    if (existing === undefined || existing.value !== value) {
+      try {
+        await ctx.session.instructions.entry.put({ sessionID, key, value })
+      } catch (err) {
+        reportError(errCtx, "entry-sync-error", String(err))
+      }
+    }
+  }
+  for (const e of current) {
+    if (!desired.has(e.key)) {
+      try {
+        await ctx.session.instructions.entry.remove({ sessionID, key: e.key })
+      } catch (err) {
+        reportError(errCtx, "entry-sync-error", String(err))
+      }
+    }
+  }
+
+  flushErrors(errCtx)
+}
+
+/**
+ * Wires entry mode: a background event loop syncs sessions on lifecycle
+ * events, and the prompt hook syncs again on every admission so an edited
+ * config lands before the session's next turn. The returned cleanup aborts
+ * the subscription and disposes the hook.
+ */
+export async function setupEntryMode(ctx: EntryContext): Promise<() => void> {
+  const controller = new AbortController()
+  const subscription = ctx.event.subscribe({
+    types: [...SYNC_EVENT_TYPES],
+    signal: controller.signal,
+  })
+  void (async () => {
+    try {
+      for await (const event of subscription) {
+        const sessionID = event.data?.sessionID
+        if (sessionID === undefined) continue
+        await syncSession(ctx, sessionID)
+      }
+    } catch {
+      // An aborted subscription or an escaped sync must never crash the plugin.
+    }
+  })()
+
+  const registration = await ctx.session.hook("prompt", async (event) => {
+    await syncSession(ctx, event.sessionID)
+  })
+
+  return () => {
+    controller.abort()
+    void registration.dispose()
+  }
+}
