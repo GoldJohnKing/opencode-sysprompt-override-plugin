@@ -1,5 +1,6 @@
 export type Mode = "append" | "replace"
 export type Position = "start" | "end"
+export type HookKind = "context" | "compaction" | "generate" | "title"
 
 export interface MatchSpec {
   providerID?: string
@@ -20,6 +21,7 @@ export interface Rule {
 
 export interface Config {
   lenient?: boolean
+  hooks?: HookKind[]
   default?: Omit<Rule, "match">
   rules?: Rule[]
 }

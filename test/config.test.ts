@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, utimesSync } from "node:
 import { join } from "node:path"
 import * as os from "node:os"
 import { tmpdir } from "node:os"
-import { loadConfigIfChanged, resolvePromptText, clearCache } from "../src/config"
+import { loadConfigIfChanged, resolvePromptText, clearCache, hookKinds } from "../src/config"
 
 let tmp: string
 let opencodeDir: string
@@ -184,5 +184,33 @@ describe("resolvePromptText", () => {
     }))
     const loaded = loadConfigIfChanged(tmp)!
     expect(() => resolvePromptText(loaded.parsedRules[0]!, loaded.dir)).toThrow()
+  })
+})
+
+describe("hooks field", () => {
+  it("valid hooks array is parsed", () => {
+    writeFileSync(configPath, JSON.stringify({ hooks: ["context", "generate"], rules: [] }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors.length).toBe(0)
+    expect(hookKinds(loaded.cfg)).toEqual(["context", "generate"])
+  })
+
+  it("captures hooks-invalid and falls back to context", () => {
+    writeFileSync(configPath, JSON.stringify({ hooks: ["context", "nonsense"], rules: [] }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors[0]!.code).toBe("hooks-invalid")
+    expect(hookKinds(loaded.cfg)).toEqual(["context"])
+  })
+
+  it("non-array hooks is invalid", () => {
+    writeFileSync(configPath, JSON.stringify({ hooks: "context", rules: [] }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors[0]!.code).toBe("hooks-invalid")
+  })
+
+  it("absent hooks defaults to context", () => {
+    writeFileSync(configPath, JSON.stringify({ rules: [] }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(hookKinds(loaded.cfg)).toEqual(["context"])
   })
 })

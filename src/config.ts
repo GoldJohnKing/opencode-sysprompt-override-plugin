@@ -1,7 +1,7 @@
 import { existsSync, statSync, readFileSync } from "node:fs"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { homedir } from "node:os"
-import type { Config, ParsedRule, Rule } from "./types"
+import type { Config, HookKind, ParsedRule, Rule } from "./types"
 import { compileMatch } from "./match"
 
 export interface LoadedConfig {
@@ -59,6 +59,17 @@ export function loadConfigIfChanged(projectDir: string): LoadedConfig | null {
     }
     cached = failed
     return failed
+  }
+
+  if (cfg.hooks !== undefined) {
+    const valid = Array.isArray(cfg.hooks) && cfg.hooks.every((h) => VALID_HOOKS.includes(h))
+    if (!valid) {
+      errors.push({
+        code: "hooks-invalid",
+        message: `hooks must be an array drawn from: ${VALID_HOOKS.join(", ")}`,
+      })
+      delete cfg.hooks
+    }
   }
 
   const parsedRules: ParsedRule[] = []
@@ -128,6 +139,17 @@ export function resolvePromptText(rule: ParsedRule, configDir: string): string {
 
 export function clearCache(): void {
   cached = null
+}
+
+const VALID_HOOKS: readonly HookKind[] = ["context", "compaction", "generate", "title"]
+
+/**
+ * Which session hooks the plugin acts on. Falls back to the default when the
+ * config's hooks field is missing, empty, or was invalidated at load time.
+ */
+export function hookKinds(cfg: Config): HookKind[] {
+  if (Array.isArray(cfg.hooks) && cfg.hooks.length > 0) return cfg.hooks
+  return ["context"]
 }
 
 function configCandidates(projectDir: string): string[] {
