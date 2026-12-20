@@ -121,6 +121,7 @@ The config is strict JSON. No comments and no trailing commas. Comment stripping
 {
   "$schema": "https://raw.githubusercontent.com/GoldJohnKing/opencode-sysprompt-override-plugin/v2/schemas/system-prompts.schema.json",
   "lenient": false,
+  "delivery": "entry",
   "hooks": ["context"],
   "default": {
     "mode": "append",
@@ -152,7 +153,8 @@ The config is strict JSON. No comments and no trailing commas. Comment stripping
 **Root:**
 
 - `lenient` (boolean, default `false`) — see "Error model" below.
-- `hooks` (array, default `["context"]`) — which OpenCode session hooks the plugin acts on. Allowed values: `context`, `compaction`, `generate`, `title`. The default touches only the agent loop. An empty array disables the plugin on every request kind.
+- `delivery` (`"system"` or `"entry"`, default `"entry"`) — see "Delivery modes" below.
+- `hooks` (array, default `["context"]`, system mode only) — which OpenCode session hooks the plugin acts on. Allowed values: `context`, `compaction`, `generate`, `title`. The default touches only the agent loop. An empty array disables the plugin on every request kind while in system mode. Entry mode ignores this field; disable rules there with an empty `rules` list or by deleting the config.
 - `default` — rule applied when no explicit rule matched. It has no `match` field.
 - `rules` — ordered list of rules.
 
@@ -189,6 +191,8 @@ A rule with no `match` (or empty `{}`) applies to every model and every agent.
 
 The root-level `delivery` field selects how rules reach the model. The mode is read once at plugin load; changing it requires saving opencode.json (which reloads plugins) or a restart.
 
+**Upgrading from system mode:** with the default flip, `replace`, `position`, and `hooks` no longer apply (entries are additive), `hooks: []` no longer disables the plugin (use an empty `rules` list or remove the config), and errors no longer inject prompt blocks. Set `"delivery": "system"` to keep the previous behavior exactly.
+
 **`entry` (default)** — the plugin never touches the system prompt. On session creation, model switches, and agent switches it evaluates the rules against the session's own model and agent, then writes each matching rule as a per-session instruction entry. OpenCode renders entries in the system context area, delivers value changes as chronological turn-boundary updates, and folds them into the system baseline at compaction. Subagent child sessions get their own entries, matched by the child session's model and agent. An edited promptFile reaches the session before its next message. In this mode `mode`, `position`, and `hooks` have no effect, and errors go to the log and stderr without a prompt block.
 
 **`system`** — the legacy path: the plugin appends to or replaces the system prompt on every matching request. `mode`, `position`, and `hooks` apply, and errors inject `<SYSTEM POLICY ERROR>` blocks.
@@ -206,20 +210,20 @@ The plugin enforces custom system instructions, so silent failure is the wrong d
 [opencode-sysprompt-override] error code=promptfile-error ruleIndex=0 path=/ws/.opencode/system-prompts.json msg="ENOENT: ./prompts/missing.md"
 ```
 
-On top of that reporting, the default mode is fail-loud: any error also injects a visible `<SYSTEM POLICY ERROR: ...>` block at the front of the system prompt.
+On top of that reporting, system mode is fail-loud: any error also injects a visible `<SYSTEM POLICY ERROR: ...>` block at the front of the system prompt. Entry mode has no system target, so it never injects blocks; the log and stderr channels fire in both modes.
 
 Set `"lenient": true` to skip that block. Lenient governs only the block. The file log and the stderr line are emitted either way. The log file is append-only. Rotation is your responsibility.
 
 ## Caveats
 
-1. The plugin rides OpenCode 2's `ctx.session.hook("context")` surface, which is documented API. Pin your OpenCode version when a release changes the plugin API.
-2. `mode: "replace"` discards OpenCode's per-model base prompt. Those prompts include tool-use instructions the agent relies on. Prefer `append` unless you take over fully.
-3. Prompt caching: `append` with `position: "end"` (the default) leaves the existing prompt parts untouched, which preserves the cache prefix. `position: "start"` and `mode: "replace"` change the prefix and can change cache behavior.
+1. System mode rides OpenCode 2's `ctx.session.hook("context")` surface, which is documented API. Entry mode uses `ctx.session.instructions.entry`, which sits in the experimental namespace. Pin your OpenCode version when a release changes either surface.
+2. (system mode) `mode: "replace"` discards OpenCode's per-model base prompt. Those prompts include tool-use instructions the agent relies on. Prefer `append` unless you take over fully.
+3. (system mode) Prompt caching: `append` with `position: "end"` (the default) leaves the existing prompt parts untouched, which preserves the cache prefix. `position: "start"` and `mode: "replace"` change the prefix and can change cache behavior.
 4. (system mode) All four session hooks (`context`, `compaction`, `generate`, `title`) are registered at load. Each request consults the config's `hooks` list, so edits to `hooks` take effect on the next request. No restart is needed.
-5. `title` requests carry no agent, so a rule that sets `agent` or `agentGlob` never fires on them.
+5. (system mode) `title` requests carry no agent, so a rule that sets `agent` or `agentGlob` never fires on them. Entry mode matches at session level and is unaffected.
 6. (system mode) The hook sees every session in the server, including subagent child sessions. Use `match.agent` when a rule must apply only to a specific agent. In entry mode, subagent sessions are matched the same way through their own session events.
-7. Compared with the OpenCode 1 plugin, rules no longer reach auxiliary requests by default. The V1 hook fired on every model call; the V2 default covers only the agent loop. Add other kinds to `hooks` when a rule must reach them.
-8. Rules without an `agent` field, and the `default` rule, apply to every request kind listed in `hooks`. Once you list `title`, `compaction`, or `generate`, those requests receive the rules too.
+7. (system mode) Compared with the OpenCode 1 plugin, rules no longer reach auxiliary requests by default. The V1 hook fired on every model call; the V2 default covers only the agent loop. Add other kinds to `hooks` when a rule must reach them.
+8. (system mode) Rules without an `agent` field, and the `default` rule, apply to every request kind listed in `hooks`. Once you list `title`, `compaction`, or `generate`, those requests receive the rules too.
 
 ## Development
 
@@ -232,7 +236,7 @@ make smoke-mock   # real opencode + local mock LLM provider
 make ci           # install + test + build + smoke-bundle
 ```
 
-`make smoke-mock` spawns a real `opencode run` with a mock provider and proves that the plugin loads through `.opencode/plugins/` discovery and that the context hook fires.
+`make smoke-mock` spawns a real `opencode run` with a mock provider and proves that the plugin loads through `.opencode/plugins/` discovery and that the default entry delivery puts the rule where the model receives it.
 
 ## Release
 
