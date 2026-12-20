@@ -184,8 +184,9 @@ async function removeAllEntries(ctx: EntryContext, sessionID: string): Promise<v
 /**
  * Wires entry mode: a background event loop syncs sessions on lifecycle
  * events, and the prompt hook syncs again on every admission so an edited
- * config lands before the session's next turn. The returned cleanup aborts
- * the subscription and disposes the hook.
+ * config lands before the session's next turn. Syncs for one session are
+ * serialized so the loop and admission never race on the same entries.
+ * The returned cleanup aborts the subscription and disposes the hook.
  */
 export async function setupEntryMode(ctx: EntryContext): Promise<() => void> {
   const controller = new AbortController()
@@ -193,30 +194,56 @@ export async function setupEntryMode(ctx: EntryContext): Promise<() => void> {
     types: [...SYNC_EVENT_TYPES],
     signal: controller.signal,
   })
+
+  // One sync per session at a time; later callers queue behind the leader.
+  const inFlight = new Map<string, Promise<void>>()
+  const runSync = (sessionID: string): Promise<void> => {
+    const prev = inFlight.get(sessionID) ?? Promise.resolve()
+    const next = prev.then(() => syncSession(ctx, sessionID))
+    const silent = next.catch(() => {})
+    inFlight.set(sessionID, silent)
+    void silent.then(() => {
+      if (inFlight.get(sessionID) === silent) inFlight.delete(sessionID)
+    })
+    return next
+  }
+
   void (async () => {
     try {
       for await (const event of subscription) {
         const sessionID = event.data?.sessionID
         if (typeof sessionID !== "string") continue
         try {
-          await syncSession(ctx, sessionID)
+          await runSync(sessionID)
         } catch (err) {
           console.error("[opencode-sysprompt-override] event sync crashed:", err)
         }
       }
-    } catch {
-      // An aborted subscription or an escaped sync must never crash the plugin.
+    } catch (err) {
+      // Aborting on unload is normal and stays silent; anything else ends
+      // lifecycle syncing, so it gets one stderr line while admission sync
+      // remains as the backstop.
+      if (!controller.signal.aborted) {
+        console.error("[opencode-sysprompt-override] event sync loop ended:", err)
+      }
     }
   })()
 
-  const registration = await ctx.session.hook("prompt", async (event) => {
-    try {
-      await syncSession(ctx, event.sessionID)
-    } catch (err) {
-      // Last-resort guard, same contract as system mode's guard.
-      console.error("[opencode-sysprompt-override] prompt sync crashed:", err)
-    }
-  })
+  let registration: { dispose: () => Promise<void> }
+  try {
+    registration = await ctx.session.hook("prompt", async (event) => {
+      try {
+        await runSync(event.sessionID)
+      } catch (err) {
+        // Last-resort guard, same contract as system mode's guard.
+        console.error("[opencode-sysprompt-override] prompt sync crashed:", err)
+      }
+    })
+  } catch (err) {
+    // A partial wiring must not leave the event loop running.
+    controller.abort()
+    throw err
+  }
 
   return () => {
     controller.abort()

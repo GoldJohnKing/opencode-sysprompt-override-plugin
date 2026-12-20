@@ -31,6 +31,8 @@ interface Recorded {
   failPut: boolean
   failRemove: boolean
   pushEvent: (ev: { type: string; data?: { sessionID?: string } }) => void
+  breakStream: (err: Error) => void
+  holdNextGet: () => () => void
 }
 
 function makeCtx(directory: string): { ctx: EntryContext; rec: Recorded } {
@@ -51,7 +53,10 @@ function makeCtx(directory: string): { ctx: EntryContext; rec: Recorded } {
     failPut: false,
     failRemove: false,
     pushEvent: () => {},
+    breakStream: () => {},
+    holdNextGet: () => () => {},
   }
+  let getGate: Promise<void> | null = null
   const ctx: EntryContext = {
     location: { directory },
     event: {
@@ -67,10 +72,20 @@ function makeCtx(directory: string): { ctx: EntryContext; rec: Recorded } {
           wake = null
           w?.()
         }
+        rec.breakStream = (err: Error) => {
+          queue.push({ __err: err } as any)
+          const w = wake
+          wake = null
+          w?.()
+        }
         return {
           async *[Symbol.asyncIterator]() {
             while (true) {
-              while (queue.length > 0) yield queue.shift()!
+              while (queue.length > 0) {
+                const ev = queue.shift()!
+                if ((ev as any).__err) throw (ev as any).__err
+                yield ev
+              }
               await new Promise<void>((resolve) => { wake = resolve })
             }
           },
@@ -81,6 +96,7 @@ function makeCtx(directory: string): { ctx: EntryContext; rec: Recorded } {
       get: async (input: { sessionID: string }) => {
         if (rec.failGet) throw new Error("get failed")
         rec.gets.push(input.sessionID)
+        if (getGate !== null) await getGate
         const info = rec.sessions.get(input.sessionID)
         if (info === undefined) throw new Error("no such session: " + input.sessionID)
         return info
@@ -116,6 +132,14 @@ function makeCtx(directory: string): { ctx: EntryContext; rec: Recorded } {
         },
       },
     },
+  }
+  rec.holdNextGet = () => {
+    let release!: () => void
+    getGate = new Promise<void>((r) => { release = r })
+    return () => {
+      release()
+      getGate = null
+    }
   }
   return { ctx, rec }
 }
@@ -382,6 +406,50 @@ describe("review follow-up coverage", () => {
     utimesSync(configPath, future, future)
     await syncSession(ctx, "ses1")
     expect(rec.removes).toEqual([{ sessionID: "ses1", key: "sysprompt-override.0" }])
+  })
+})
+
+
+describe("second review follow-ups", () => {
+  it("prompt registration failure aborts the event subscription", async () => {
+    setConfig({ rules: [] })
+    const { ctx, rec } = makeCtx(tmp)
+    const origHook = ctx.session.hook
+    ;(ctx as any).session.hook = async (name: string, handler: any) => {
+      if (name === "prompt") throw new Error("hook registration failed")
+      return origHook(name as "prompt", handler)
+    }
+    await expect(setupEntryMode(ctx)).rejects.toThrow("hook registration failed")
+    expect(rec.abortSignal?.aborted).toBe(true)
+  })
+
+  it("event loop failure logs; normal abort stays silent", async () => {
+    setConfig({ rules: [] })
+    const { ctx, rec } = makeCtx(tmp)
+    const cleanup = await setupEntryMode(ctx)
+    rec.breakStream(new Error("stream died"))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(stderrLines().some((l) => l.includes("event sync loop ended"))).toBe(true)
+    const before = errSpy.mock.calls.length
+    cleanup()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(errSpy.mock.calls.length).toBe(before)
+  })
+
+  it("concurrent syncs for one session are serialized", async () => {
+    setConfig({ rules: [{ match: {}, mode: "append", prompt: "A" }] })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses1", qwenSession)
+    const release = rec.holdNextGet()
+    await setupEntryMode(ctx)
+    rec.pushEvent({ type: "session.created", data: { sessionID: "ses1" } })
+    await new Promise((r) => setTimeout(r, 30))
+    const second = rec.promptHandler!({ sessionID: "ses1" })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(rec.gets.length).toBe(1)
+    release()
+    await second
+    expect(rec.gets.length).toBe(2)
   })
 })
 
