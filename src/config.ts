@@ -1,7 +1,7 @@
 import { existsSync, statSync, readFileSync } from "node:fs"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { homedir } from "node:os"
-import type { Config, HookKind, MatchSpec, ParsedRule, Rule } from "./types"
+import type { Config, Delivery, HookKind, MatchSpec, ParsedRule, Rule } from "./types"
 import { compileMatch } from "./match"
 
 export interface LoadedConfig {
@@ -73,6 +73,14 @@ export function loadConfigIfChanged(projectDir: string): LoadedConfig | null {
       })
       delete cfg.hooks
     }
+  }
+
+  if (cfg.delivery !== undefined && cfg.delivery !== "system" && cfg.delivery !== "entry") {
+    errors.push({
+      code: "delivery-invalid",
+      message: `delivery must be "system" or "entry", got: ${String(cfg.delivery)}`,
+    })
+    delete cfg.delivery
   }
 
   const parsedRules: ParsedRule[] = []
@@ -168,6 +176,14 @@ const VALID_HOOKS: readonly HookKind[] = ["context", "compaction", "generate", "
 export function hookKinds(cfg: Config): HookKind[] {
   if (Array.isArray(cfg.hooks)) return cfg.hooks
   return ["context"]
+}
+
+/**
+ * Which delivery mechanism the plugin uses. Defaults to entry mode; an
+ * invalid value is stripped at load time and also falls back to entry.
+ */
+export function deliveryOf(cfg: Config): Delivery {
+  return cfg.delivery === "system" ? "system" : "entry"
 }
 
 function configCandidates(projectDir: string): string[] {

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, utimesSync } from "node:
 import { join } from "node:path"
 import * as os from "node:os"
 import { tmpdir } from "node:os"
-import { loadConfigIfChanged, resolvePromptText, clearCache, hookKinds } from "../src/config"
+import { loadConfigIfChanged, resolvePromptText, clearCache, hookKinds, deliveryOf } from "../src/config"
 
 let tmp: string
 let opencodeDir: string
@@ -295,5 +295,28 @@ describe("hooks field", () => {
       rmSync(tmpA, { recursive: true, force: true })
       rmSync(tmpB, { recursive: true, force: true })
     }
+  })
+})
+
+describe("delivery field", () => {
+  it("absent delivery defaults to entry", () => {
+    writeFileSync(configPath, JSON.stringify({ rules: [] }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors.length).toBe(0)
+    expect(deliveryOf(loaded.cfg)).toBe("entry")
+  })
+
+  it("explicit system and entry pass through", () => {
+    writeFileSync(configPath, JSON.stringify({ delivery: "system", rules: [] }))
+    expect(deliveryOf(loadConfigIfChanged(tmp)!.cfg)).toBe("system")
+    writeFileSync(configPath, JSON.stringify({ delivery: "entry", rules: [] }))
+    expect(deliveryOf(loadConfigIfChanged(tmp)!.cfg)).toBe("entry")
+  })
+
+  it("invalid delivery is reported and falls back to entry", () => {
+    writeFileSync(configPath, JSON.stringify({ delivery: "carrier-pigeon", rules: [] }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors[0]!.code).toBe("delivery-invalid")
+    expect(deliveryOf(loaded.cfg)).toBe("entry")
   })
 })
