@@ -1,6 +1,7 @@
 {
   "$schema": "../schemas/system-prompts.schema.json",
   "lenient": false,
+  "hooks": ["context"],
   "default": {
     "mode": "append",
     "prompt": "Be concise. No preamble."
@@ -21,6 +22,11 @@
       "match": { "providerIDGlob": "openai*" },
       "mode": "append",
       "promptFile": "./prompts/openai-policy.md"
+    },
+    {
+      "match": { "agent": "build", "providerID": "anthropic" },
+      "mode": "append",
+      "prompt": "You are the primary build agent. Plan before you edit, and run the tests before you report done."
     }
   ]
 }

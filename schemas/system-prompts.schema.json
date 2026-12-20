@@ -10,6 +10,12 @@
       "default": false,
       "description": "If true, errors warn-and-skip silently instead of injecting a visible policy-error block into the system prompt. Logs are always written."
     },
+    "hooks": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["context", "compaction", "generate", "title"] },
+      "default": ["context"],
+      "description": "Which OpenCode session hooks the plugin acts on. All four are registered; each request checks this list. The default is context."
+    },
     "default": {
       "$ref": "#/definitions/RuleBody",
       "description": "Rule applied when no explicit rule matched. No `match` field."
@@ -27,7 +33,9 @@
         "providerID": { "type": "string" },
         "providerIDGlob": { "type": "string" },
         "modelID": { "type": "string" },
-        "modelIDGlob": { "type": "string" }
+        "modelIDGlob": { "type": "string" },
+        "agent": { "type": "string" },
+        "agentGlob": { "type": "string" }
       }
     },
     "RuleBody": {
