@@ -3,7 +3,8 @@
  * Smoke 2: Real opencode + mock LLM provider (OpenCode V2).
  *
  * Proves opencode V2 loads our plugin via .opencode/plugins/ auto-discovery
- * and fires the session context hook, without spending money or requiring an
+ * and that the default entry delivery puts the rule text into the model's
+ * system prompt as a context block, without spending money or requiring an
  * API key.
  *
  * Algorithm:
@@ -321,9 +322,16 @@ try {
       } else if (Array.isArray(msg.content)) {
         text = msg.content.map((p: any) => p?.text ?? "").join("\n")
       }
+      // The request that carries the nonce must carry it inside the plugin's
+      // context block. A regression to plain system-prompt mutation would
+      // append the nonce without the wrapper and fail here.
       if (text.includes(nonce)) {
-        found = true
-        ok(`nonce found in system message of mock request: "${nonce}"`)
+        if (text.includes('<context key="sysprompt-override.0">')) {
+          found = true
+          ok(`nonce found inside the context block: "${nonce}"`)
+        } else {
+          log(`nonce present but the context wrapper is missing: ${JSON.stringify(text.slice(0, 200))}`)
+        }
         break
       }
     }
@@ -338,6 +346,7 @@ try {
     log(`opencode stderr:\n${stderr.slice(0, 3000)}`)
     fail(`nonce "${nonce}" not found in any system message received by mock server`)
   }
+
 
 } catch (err) {
   if (err instanceof SmokeFailure) {

@@ -39,6 +39,8 @@ The default is `entry`; `"delivery": "system"` opts back into the legacy system-
 
 The exact first-put semantics: whether a new key enters the system baseline immediately or arrives as a chronological update that compaction later folds. Either is acceptable; the e2e probe records which one happens.
 
+Resolution (verified 2026-12-20): a first put renders immediately in the system context area as a `<context key="sysprompt-override.N">` block; changed values arrive as chronological turn-boundary updates, and compaction folds them later.
+
 ## Verification plan
 
 - Unit/integration: fake plugin context capturing event subscriptions, session info lookups, and entry puts/removes. Scenarios: session created matching a rule, model switch between rules, subagent child session (parentID set), config edit before a prompt, removal on model switch away.

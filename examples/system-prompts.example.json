@@ -9,13 +9,12 @@
   "rules": [
     {
       "match": { "modelIDGlob": "qwen*" },
-      "mode": "replace",
+      "mode": "append",
       "prompt": "You are a terse code assistant. Prefer tool calls over prose. Ask before destructive operations."
     },
     {
       "match": { "providerID": "anthropic", "modelID": "claude-sonnet-4-6" },
       "mode": "append",
-      "position": "end",
       "prompt": "You are operating in a BeyondTrust security context. Follow least-privilege."
     },
     {
