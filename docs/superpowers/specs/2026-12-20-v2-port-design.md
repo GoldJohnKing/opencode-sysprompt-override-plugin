@@ -5,7 +5,7 @@ Status: awaiting approval
 
 ## Intent
 
-Port this plugin from the OpenCode 1 plugin API to the OpenCode 2 plugin API. Keep the config file format and the observable behavior. Drop all V1 support. The owner runs the result on OpenCode v2.6.5 through a local path in his global config. The plugin is not published to npm.
+Port this plugin from the OpenCode 1 plugin API to the OpenCode 2 plugin API. Keep the config file format and the observable behavior. Drop all V1 support. The owner runs the result on OpenCode v2.6.5 through a local path in his global config. The release chain stays, but it fires only on manual dispatch. The npm trusted publisher registration happens later, when the owner decides to publish.
 
 ## Goals
 
@@ -17,11 +17,13 @@ Port this plugin from the OpenCode 1 plugin API to the OpenCode 2 plugin API. Ke
 - Port the test suite to the new system part shape. `bun test` passes. Keep every existing test scenario; change only the system part shape and the hook invocation shape.
 - Port `scripts/smoke-mock.ts` to OpenCode 2. It starts a real OpenCode with a mock provider, loads the plugin, and asserts the nonce reaches the system prompt.
 - Load TypeScript directly through `package.json` exports, with no build step for daily use.
+- Rename the package to `@goldjohnking/opencode-sysprompt-override`.
+- Keep the release chain. Change `publish.yml` to manual dispatch only (`workflow_dispatch`), and release from the `v2` branch in `.releaserc.json`.
 
 ## Non-goals
 
 - No V1 support. Remove `@opencode-ai/plugin` and the V1 entry shape.
-- No npm publish. Remove semantic-release, `.releaserc.json`, and the publish workflow.
+- No automatic publish on push. The owner dispatches a release by hand after npm trusted publishing is configured for `@goldjohnking/opencode-sysprompt-override`. That npm registration stays outside this port.
 - Delete `scripts/smoke-live.ts`. It needs a real Anthropic API key and was a manual step. Write a V2 version if the need returns.
 - No `preserveDynamic` flag for replace mode. That feature request stays open upstream.
 
