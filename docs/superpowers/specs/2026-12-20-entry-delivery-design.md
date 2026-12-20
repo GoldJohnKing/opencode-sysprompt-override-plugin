@@ -7,7 +7,7 @@ Status: awaiting approval
 
 Add a second delivery mode to the plugin. In `entry` mode the plugin never mutates the system prompt. It puts each matching rule's text into the session's instruction entries through `ctx.session.instructions.entry`, riding the same machinery OpenCode uses for AGENTS.md: baseline rendering in the system context, updates delivered as chronological turn-boundary messages, folding at compaction, removal announcements.
 
-The default stays `system` (current behavior). The mode is root-level: `"delivery": "system" | "entry"`.
+The default is `entry`; `"delivery": "system"` opts back into the legacy system-prompt mutation. The mode is root-level: `"delivery": "system" | "entry"`. Configs without the field switch to entry mode on upgrade — a breaking change, marked in the release commit.
 
 ## Why
 
@@ -17,7 +17,7 @@ The default stays `system` (current behavior). The mode is root-level: `"deliver
 
 ## Goals
 
-- `delivery` root field, default `system`; existing configs behave identically.
+- `delivery` root field, default `entry`; `system` restores the legacy behavior for configs that opt in.
 - In `entry` mode: on `session.created`, `session.model.selected`, and `session.agent.selected` events, evaluate the rules against the session's model and agent, then put one entry per matching rule and remove entries for rules that stopped matching.
 - On every prompt admission (the `prompt` hook), re-check the config (mtime cache as today) and sync changed values, so an edited promptFile reaches the session as an update before the next turn. This mirrors the AGENTS.md update timing.
 - Entry keys are namespaced per rule index: `sysprompt-override.<index>` and `sysprompt-override.default`.
