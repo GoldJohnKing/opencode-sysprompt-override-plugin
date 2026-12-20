@@ -1,23 +1,26 @@
 // @ts-nocheck
 /**
- * Smoke 2: Real opencode + mock LLM provider.
+ * Smoke 2: Real opencode + mock LLM provider (OpenCode V2).
  *
- * Proves opencode loads our plugin via auto-discovery and invokes the hook,
- * without spending money or requiring an API key.
+ * Proves opencode V2 loads our plugin via .opencode/plugins/ auto-discovery
+ * and fires the session context hook, without spending money or requiring an
+ * API key.
  *
  * Algorithm:
- *  1. Build dist/index.js if missing.
+ *  1. Build dist/index.js if missing (SDK kept external).
  *  2. Spin up a local HTTP mock server on a random port that speaks the
  *     OpenAI Chat Completions API (non-streaming JSON response).
  *  3. Create a temp project dir T with:
- *       T/.opencode/plugin/system-prompt-override.js  (copy of dist/index.js)
- *       T/.opencode/system-prompts.json               (replace rule with nonce)
- *       T/.opencode/opencode.json                     (custom provider pointing at mock)
- *  4. Spawn opencode run --dir T --format json --model mock/mock-model "hello"
- *     asynchronously so the mock server can handle incoming requests.
- *  5. After opencode exits (or 60s timeout), assert the mock server received
- *     a request whose messages array contains a system message with the nonce.
- *  6. Cleanup server + temp dir.
+ *       T/.opencode/plugins/spo/index.js        (copy of dist/index.js)
+ *       T/node_modules/@opencode/plugin         (symlink to the repo's copy)
+ *       T/.opencode/system-prompts.json         (replace rule with nonce)
+ *       T/opencode.json                         (V2 providers config -> mock)
+ *  4. Spawn `opencode run --standalone --format json --model mock/mock-model "hello"`
+ *     with cwd=T and an isolated HOME/XDG sandbox so the developer's global
+ *     config and global plugins never load.
+ *  5. After opencode exits (or timeout), assert the mock server received a
+ *     request whose system message carries the nonce (string or parts array).
+ *  6. Cleanup server + temp dirs.
  *  7. Exit 0 on success, non-zero on failure.
  *
  * Run via: make smoke-mock
@@ -32,14 +35,11 @@ import { spawn } from "node:child_process"
 
 // ----- helpers ---------------------------------------------------------------
 
-const TIMEOUT_MS = 60_000
+const TIMEOUT_MS = 120_000
 
 // Resolve opencode binary
 const OPENCODE_BIN = (() => {
   if (process.env.OPENCODE_BIN) return process.env.OPENCODE_BIN
-  const home = process.env.HOME ?? process.env.USERPROFILE ?? ""
-  const candidate = join(home, ".opencode", "bin", "opencode")
-  if (existsSync(candidate)) return candidate
   return "opencode"
 })()
 
@@ -59,7 +59,7 @@ if (!existsSync(distBundle)) {
   log("dist/index.js not found — building...")
   const build = spawnSync(
     "bun",
-    ["build", "src/index.ts", "--target=bun", "--outdir=dist", "--format=esm"],
+    ["build", "src/index.ts", "--target=bun", "--outdir=dist", "--format=esm", "--external", "@opencode/plugin"],
     { cwd: repoRoot, stdio: "inherit" },
   )
   if (build.status !== 0) fail("bun build failed")
@@ -80,7 +80,7 @@ async function readBody(req: any): Promise<string> {
   })
 }
 
-const server = createServer(async (req, res) => {
+const server = createServer(async (req: any, res: any) => {
   // Accept any POST to any path under /v1/
   if (req.method === "POST") {
     const body = await readBody(req)
@@ -89,36 +89,34 @@ const server = createServer(async (req, res) => {
     if (parsed) receivedBodies.push(parsed)
     log(`mock received POST ${req.url} — messages: ${parsed?.messages?.length ?? "?"}`)
 
-    // Return a minimal non-streaming chat completion response.
-    const response = {
+    // Return a minimal streaming (SSE) chat completion response. The V2
+    // openai-compatible protocol layer parses responses as streams, so a plain
+    // JSON completion fails with "stream ended without finish_reason".
+    const chunk = (delta: any, finish_reason: any) => JSON.stringify({
       id: "chatcmpl-mock-1",
-      object: "chat.completion",
+      object: "chat.completion.chunk",
       created: Math.floor(Date.now() / 1000),
       model: "mock-model",
       choices: [
         {
           index: 0,
-          message: {
-            role: "assistant",
-            content: "Mock response from smoke test.",
-          },
-          finish_reason: "stop",
+          delta,
+          finish_reason,
         },
       ],
-      usage: {
-        prompt_tokens: 10,
-        completion_tokens: 8,
-        total_tokens: 18,
-      },
-    }
-
-    const payload = JSON.stringify(response)
+    })
+    const sse = [
+      `data: ${chunk({ role: "assistant", content: "Mock response from smoke test." }, null)}`,
+      `data: ${chunk({}, "stop")}`,
+      "data: [DONE]",
+      "",
+    ].join("\n\n")
     res.writeHead(200, {
-      "Content-Type": "application/json",
-      "Content-Length": Buffer.byteLength(payload),
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
       "Connection": "close",
     })
-    res.end(payload)
+    res.end(sse)
     return
   }
 
@@ -151,69 +149,36 @@ ok(`mock server listening on http://127.0.0.1:${mockPort}`)
 // ----- 3. Create temp project dir --------------------------------------------
 
 const tmp = mkdtempSync(join(tmpdir(), "smoke-mock-"))
-log(`temp dir: ${tmp}`)
+const fakeHome = mkdtempSync(join(tmpdir(), "smoke-mock-home-"))
+log(`temp project: ${tmp}`)
+log(`sandbox HOME: ${fakeHome}`)
 
 const opencodeDir = join(tmp, ".opencode")
-const pluginDir = join(opencodeDir, "plugin")
+const pluginDir = join(opencodeDir, "plugins", "spo")
 mkdirSync(pluginDir, { recursive: true })
 
 async function cleanup() {
   rmSync(tmp, { recursive: true, force: true })
+  rmSync(fakeHome, { recursive: true, force: true })
   log(`cleaned up ${tmp}`)
   server.closeAllConnections?.()
   server.close()
 }
 
 try {
-  // Pre-seed node_modules so opencode's background `bun install @opencode-ai/plugin`
-  // sees the package already present and skips the slow npm reify. Without this,
-  // opencode hangs in waitForDependencies() for 30-60 seconds on a fresh tmpdir.
-  const nmDir = join(opencodeDir, "node_modules", "@opencode-ai")
+  // Pre-seed node_modules so the bundle's external @opencode/plugin import
+  // resolves from the temp project. (If the V2 loader supplies the SDK itself,
+  // the symlink is simply unused.)
+  const nmDir = join(tmp, "node_modules", "@opencode")
   mkdirSync(nmDir, { recursive: true })
-  const pluginSrc = join(repoRoot, "node_modules", "@opencode-ai", "plugin")
+  const pluginSrc = join(repoRoot, "node_modules", "@opencode", "plugin")
   if (existsSync(pluginSrc)) {
     symlinkSync(pluginSrc, join(nmDir, "plugin"))
-    ok("symlinked @opencode-ai/plugin into temp node_modules")
+    ok("symlinked @opencode/plugin into temp node_modules")
   }
 
-  // Write a package.json + package-lock.json so the npm check considers the dir
-  // up-to-date and does not trigger a reinstall.
-  const pluginPkg = JSON.parse(
-    require("fs").readFileSync(join(pluginSrc, "package.json"), "utf8"),
-  )
-  const pluginVersion = pluginPkg.version ?? "0.0.0"
-  writeFileSync(
-    join(opencodeDir, "package.json"),
-    JSON.stringify(
-      { name: "opencode-plugins", version: "0.0.0", private: true, dependencies: { "@opencode-ai/plugin": pluginVersion } },
-      null,
-      2,
-    ),
-  )
-  writeFileSync(
-    join(opencodeDir, "package-lock.json"),
-    JSON.stringify(
-      {
-        name: "opencode-plugins",
-        version: "0.0.0",
-        lockfileVersion: 3,
-        requires: true,
-        packages: {
-          "": {
-            name: "opencode-plugins",
-            version: "0.0.0",
-            dependencies: { "@opencode-ai/plugin": pluginVersion },
-          },
-        },
-      },
-      null,
-      2,
-    ),
-  )
-  ok("pre-seeded package.json and package-lock.json in .opencode dir")
-
-  // Copy plugin bundle.
-  const pluginDest = join(pluginDir, "system-prompt-override.js")
+  // Copy plugin bundle (V2 discovers direct .js files under .opencode/plugins/).
+  const pluginDest = join(pluginDir, "index.js")
   copyFileSync(distBundle, pluginDest)
   ok("copied plugin to " + pluginDest)
 
@@ -227,38 +192,32 @@ try {
   )
   ok(`wrote system-prompts.json with nonce: ${nonce}`)
 
-  // Write opencode.json with a custom provider pointing at the mock server.
-  // The provider ID is "mock", model ID is "mock-model".
-  // npm package is @ai-sdk/openai-compatible (bundled in opencode).
+  // Write opencode.json with a custom provider pointing at the mock server
+  // (V2 providers format).
   const opencodeConfig = {
     $schema: "https://opencode.ai/config.json",
-    autoupdate: false,
-    // Only enable our mock provider; disable everything else to speed up init.
-    enabled_providers: ["mock"],
-    provider: {
+    providers: {
       mock: {
         name: "Mock LLM",
-        npm: "@ai-sdk/openai-compatible",
-        env: [],
-        options: {
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: {
           baseURL: `http://127.0.0.1:${mockPort}/v1`,
           apiKey: "mock-key",
         },
         models: {
           "mock-model": {
             name: "Mock Model",
-            limit: { context: 8192, output: 2048 },
           },
         },
       },
     },
   }
-  writeFileSync(join(opencodeDir, "opencode.json"), JSON.stringify(opencodeConfig, null, 2))
+  writeFileSync(join(tmp, "opencode.json"), JSON.stringify(opencodeConfig, null, 2))
   ok("wrote opencode.json with mock provider config")
 
   // ----- 4. Spawn opencode asynchronously (so mock server handles requests) ----
 
-  log(`spawning: ${OPENCODE_BIN} run --dir ${tmp} --format json --model mock/mock-model "hello"`)
+  log(`spawning: ${OPENCODE_BIN} run --standalone --format json --model mock/mock-model "hello"`)
 
   const stdoutLines: string[] = []
   const stderrLines: string[] = []
@@ -267,7 +226,7 @@ try {
     OPENCODE_BIN,
     [
       "run",
-      "--dir", tmp,
+      "--standalone",
       "--format", "json",
       "--model", "mock/mock-model",
       "hello",
@@ -276,21 +235,22 @@ try {
       cwd: tmp,
       env: {
         ...process.env,
-        OPENAI_API_KEY: "mock-key",
-        OPENCODE_NO_AUTO_UPDATE: "1",
+        // Sandbox home so the developer's real global config and global
+        // plugins (superpowers, etc.) never load in the smoke run.
+        HOME: fakeHome,
+        XDG_CONFIG_HOME: join(fakeHome, ".config"),
+        XDG_DATA_HOME: join(fakeHome, ".local", "share"),
+        XDG_CACHE_HOME: join(fakeHome, ".cache"),
       },
       stdio: ["pipe", "pipe", "pipe"],
     },
   )
 
-  // Close stdin immediately — opencode reads `Bun.stdin.text()` when stdin is not a TTY,
-  // and hangs forever if stdin is an open pipe with no EOF. Sending EOF right away is
-  // equivalent to the shell's behaviour where stdin is a closed pipe.
+  // Close stdin immediately — non-TTY stdin without EOF hangs some CLIs.
   opencodeProcess.stdin?.end()
 
   opencodeProcess.stdout?.on("data", (chunk: Buffer) => {
-    const text = chunk.toString()
-    stdoutLines.push(text)
+    stdoutLines.push(chunk.toString())
   })
   opencodeProcess.stderr?.on("data", (chunk: Buffer) => {
     stderrLines.push(chunk.toString())
@@ -317,14 +277,14 @@ try {
   const stderr = stderrLines.join("")
 
   if (exitCode === null) {
-    log(`opencode stderr:\n${stderr.slice(0, 2000)}`)
-    log(`opencode stdout:\n${stdout.slice(0, 2000)}`)
+    log(`opencode stderr:\n${stderr.slice(0, 3000)}`)
+    log(`opencode stdout:\n${stdout.slice(0, 3000)}`)
     fail(`opencode timed out after ${TIMEOUT_MS}ms`)
   }
 
   if (exitCode !== 0) {
-    log(`opencode stderr:\n${stderr.slice(0, 2000)}`)
-    log(`opencode stdout:\n${stdout.slice(0, 2000)}`)
+    log(`opencode stderr:\n${stderr.slice(0, 3000)}`)
+    log(`opencode stdout:\n${stdout.slice(0, 3000)}`)
     fail(`opencode exited with status ${exitCode}`)
   }
 
@@ -334,8 +294,8 @@ try {
   // ----- 5. Assert nonce in captured requests ----------------------------------
 
   if (receivedBodies.length === 0) {
-    log(`opencode stdout:\n${stdout.slice(0, 2000)}`)
-    log(`opencode stderr:\n${stderr.slice(0, 2000)}`)
+    log(`opencode stdout:\n${stdout.slice(0, 3000)}`)
+    log(`opencode stderr:\n${stderr.slice(0, 3000)}`)
     fail("mock server received zero requests — opencode may not have called the LLM")
   }
 
@@ -343,7 +303,16 @@ try {
   for (const body of receivedBodies) {
     if (!Array.isArray(body.messages)) continue
     for (const msg of body.messages) {
-      if (msg.role === "system" && typeof msg.content === "string" && msg.content.includes(nonce)) {
+      if (msg.role !== "system") continue
+      // The OpenAI-compatible protocol serializes content either as a plain
+      // string or as an array of parts with text fields.
+      let text = ""
+      if (typeof msg.content === "string") {
+        text = msg.content
+      } else if (Array.isArray(msg.content)) {
+        text = msg.content.map((p: any) => p?.text ?? "").join("\n")
+      }
+      if (text.includes(nonce)) {
         found = true
         ok(`nonce found in system message of mock request: "${nonce}"`)
         break
@@ -357,6 +326,7 @@ try {
     for (const b of receivedBodies) {
       log(JSON.stringify(b.messages ?? b, null, 2))
     }
+    log(`opencode stderr:\n${stderr.slice(0, 3000)}`)
     fail(`nonce "${nonce}" not found in any system message received by mock server`)
   }
 
