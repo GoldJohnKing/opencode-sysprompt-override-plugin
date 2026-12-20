@@ -228,6 +228,25 @@ describe("plugin end-to-end", () => {
     expect(genSystem).toEqual([part("original"), part("GEN-ONLY")])
   })
 
+  it("variant and except: max gets its rule, everything else under the provider gets the other", async () => {
+    writeFileSync(configPath, JSON.stringify({
+      rules: [
+        { match: { providerID: "openrouter", modelID: "qwen3-coder", variant: "max" }, mode: "append", prompt: "VARIANT-MAX" },
+        { match: { providerID: "openrouter" }, except: { modelID: "qwen3-coder", variant: "max" }, mode: "append", prompt: "VARIANT-OTHER" },
+      ],
+    }))
+    const { handlers } = await makeHarness(tmp)
+    const maxSystem = [part("original")]
+    await handlers["context"]!({ model: { providerID: "openrouter", id: "qwen3-coder", variant: "max" }, agent: "build", system: maxSystem })
+    expect(maxSystem).toEqual([part("original"), part("VARIANT-MAX")])
+    const highSystem = [part("original")]
+    await handlers["context"]!({ model: { providerID: "openrouter", id: "qwen3-coder", variant: "high" }, agent: "build", system: highSystem })
+    expect(highSystem).toEqual([part("original"), part("VARIANT-OTHER")])
+    const otherModelSystem = [part("original")]
+    await handlers["context"]!({ model: { providerID: "openrouter", id: "other-model" }, agent: "build", system: otherModelSystem })
+    expect(otherModelSystem).toEqual([part("original"), part("VARIANT-OTHER")])
+  })
+
   it("hooks: [] disables the plugin on every hook kind", async () => {
     writeFileSync(configPath, JSON.stringify({
       hooks: [],

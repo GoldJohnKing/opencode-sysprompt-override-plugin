@@ -57,6 +57,7 @@ function transform(
   const model: ModelLike = {
     providerID: event.model.providerID,
     id: event.model.id,
+    ...(event.model.variant !== undefined ? { variant: event.model.variant } : {}),
   }
 
   const errCtx: ErrorContext = {

@@ -27,6 +27,17 @@
       "match": { "agent": "build", "providerID": "anthropic" },
       "mode": "append",
       "prompt": "You are the primary build agent. Plan before you edit, and run the tests before you report done."
+    },
+    {
+      "match": { "providerID": "zhipuai-coding-plan", "modelID": "glm-5.4", "variant": "max" },
+      "mode": "append",
+      "prompt": "You run at the max thinking level."
+    },
+    {
+      "match": { "providerID": "zhipuai-coding-plan" },
+      "except": { "modelID": "glm-5.4", "variant": "max" },
+      "mode": "append",
+      "prompt": "You run below the max thinking level."
     }
   ]
 }

@@ -1,7 +1,7 @@
 import { existsSync, statSync, readFileSync } from "node:fs"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { homedir } from "node:os"
-import type { Config, HookKind, ParsedRule, Rule } from "./types"
+import type { Config, HookKind, MatchSpec, ParsedRule, Rule } from "./types"
 import { compileMatch } from "./match"
 
 export interface LoadedConfig {
@@ -102,22 +102,26 @@ export function loadConfigIfChanged(projectDir: string): LoadedConfig | null {
   return loaded
 }
 
+function validateSpecFields(spec: MatchSpec | undefined, label: string): void {
+  if (spec === undefined) return
+  if (typeof spec !== "object" || spec === null || Array.isArray(spec)) {
+    throw new Error(`${label} must be an object`)
+  }
+  const raw = spec as Record<string, unknown>
+  for (const key of ["agent", "agentGlob", "variant", "variantGlob"] as const) {
+    const v = raw[key]
+    if (v !== undefined && typeof v !== "string") {
+      throw new Error(`${label}.${key} must be a string`)
+    }
+  }
+}
+
 function parseRule(rule: Rule, index: number): ParsedRule {
   if (rule.mode !== "append" && rule.mode !== "replace") {
     throw new Error(`unknown mode: ${String((rule as { mode: unknown }).mode)}`)
   }
-  if (rule.match !== undefined && (typeof rule.match !== "object" || rule.match === null || Array.isArray(rule.match))) {
-    throw new Error(`match must be an object`)
-  }
-  if (rule.match !== undefined) {
-    const raw = rule.match as Record<string, unknown>
-    for (const key of ["agent", "agentGlob"] as const) {
-      const v = raw[key]
-      if (v !== undefined && typeof v !== "string") {
-        throw new Error(`match.${key} must be a string`)
-      }
-    }
-  }
+  validateSpecFields(rule.match, "match")
+  validateSpecFields(rule.except, "except")
   if (rule.position !== undefined && rule.position !== "start" && rule.position !== "end") {
     throw new Error(`unknown position: ${String((rule as { position: unknown }).position)}`)
   }
@@ -133,6 +137,7 @@ function parseRule(rule: Rule, index: number): ParsedRule {
     mode: rule.mode,
     position: rule.position ?? "end",
   }
+  if (rule.except !== undefined) parsed.except = compileMatch(rule.except)
   if (rule.prompt !== undefined) parsed.prompt = rule.prompt
   if (rule.promptFile !== undefined) parsed.promptFile = rule.promptFile
   return parsed

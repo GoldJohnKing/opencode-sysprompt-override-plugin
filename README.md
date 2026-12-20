@@ -164,6 +164,10 @@ The config is strict JSON. No comments and no trailing commas. Comment stripping
 - `modelIDGlob` — glob on `model.id`.
 - `agent` — exact match on the request's agent ID, such as `build`.
 - `agentGlob` — glob on the agent ID.
+- `variant` — exact match on the model's variant, such as `max` in `provider/model#max`. A rule that sets `variant` never matches a model selected without one.
+- `variantGlob` — glob on the variant.
+
+Rules also accept an `except` object with the same fields. A rule matches when `match` matches AND `except` does not. An absent or empty `except` excludes nothing.
 
 A rule with no `match` (or empty `{}`) applies to every model and every agent.
 

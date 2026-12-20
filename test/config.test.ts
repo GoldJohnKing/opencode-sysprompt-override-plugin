@@ -239,6 +239,43 @@ describe("hooks field", () => {
     expect(loaded.errors[0]!.message).toContain("agentGlob")
   })
 
+  it("non-string variant is rule-invalid", () => {
+    writeFileSync(configPath, JSON.stringify({
+      rules: [{ match: { variant: 3 }, mode: "append", prompt: "x" }],
+    }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors[0]!.code).toBe("rule-invalid")
+    expect(loaded.errors[0]!.message).toContain("variant")
+  })
+
+  it("scalar except is rule-invalid", () => {
+    writeFileSync(configPath, JSON.stringify({
+      rules: [{ except: "nope", mode: "append", prompt: "x" }],
+    }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors[0]!.code).toBe("rule-invalid")
+    expect(loaded.errors[0]!.message).toContain("except")
+  })
+
+  it("non-string except agent is rule-invalid", () => {
+    writeFileSync(configPath, JSON.stringify({
+      rules: [{ except: { agent: ["build"] }, mode: "append", prompt: "x" }],
+    }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors[0]!.code).toBe("rule-invalid")
+  })
+
+  it("valid except is compiled onto the rule", () => {
+    writeFileSync(configPath, JSON.stringify({
+      rules: [{ match: { providerID: "p" }, except: { modelID: "m", variant: "max" }, mode: "append", prompt: "x" }],
+    }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors.length).toBe(0)
+    expect(loaded.parsedRules[0]!.except).toBeDefined()
+    expect(loaded.parsedRules[0]!.except!.modelID).toBe("m")
+    expect(loaded.parsedRules[0]!.except!.variant).toBe("max")
+  })
+
   it("caches per config path: alternating projects do not thrash the cache", () => {
     const tmpA = mkdtempSync(join(tmpdir(), "config-test-a-"))
     const tmpB = mkdtempSync(join(tmpdir(), "config-test-b-"))

@@ -92,3 +92,65 @@ describe("agent matching", () => {
     expect(matches(r, build, undefined)).toBe(true)
   })
 })
+
+describe("variant matching", () => {
+  const max: ModelLike = { providerID: "zhipuai-coding-plan", id: "glm-5.4", variant: "max" }
+  const high: ModelLike = { providerID: "zhipuai-coding-plan", id: "glm-5.4", variant: "high" }
+  const plain: ModelLike = { providerID: "zhipuai-coding-plan", id: "glm-5.4" }
+
+  it("exact variant matches only that variant", () => {
+    const r = makeRule({ modelID: "glm-5.4", variant: "max" })
+    expect(matches(r, max)).toBe(true)
+    expect(matches(r, high)).toBe(false)
+  })
+
+  it("variantGlob matches via glob", () => {
+    const r = makeRule({ variantGlob: "m*" })
+    expect(matches(r, max)).toBe(true)
+    expect(matches(r, high)).toBe(false)
+  })
+
+  it("variant-set rule never matches a variant-less model", () => {
+    const r = makeRule({ variant: "max" })
+    expect(matches(r, plain)).toBe(false)
+  })
+
+  it("rule without variant fields matches any variant and none", () => {
+    const r = makeRule({ modelID: "glm-5.4" })
+    expect(matches(r, max)).toBe(true)
+    expect(matches(r, plain)).toBe(true)
+  })
+})
+
+describe("except matching", () => {
+  const max: ModelLike = { providerID: "zhipuai-coding-plan", id: "glm-5.4", variant: "max" }
+  const other: ModelLike = { providerID: "zhipuai-coding-plan", id: "glm-5.3", variant: "high" }
+
+  it("except excludes what it matches and keeps the rest", () => {
+    const r = { ...makeRule({ providerID: "zhipuai-coding-plan" }), except: compileMatch({ modelID: "glm-5.4", variant: "max" }) }
+    expect(matches(r, max)).toBe(false)
+    expect(matches(r, other)).toBe(true)
+  })
+
+  it("empty except object is no exclusion", () => {
+    const r = { ...makeRule({}), except: compileMatch({}) }
+    expect(matches(r, max)).toBe(true)
+  })
+
+  it("absent except is no exclusion", () => {
+    const r = makeRule({ providerID: "zhipuai-coding-plan" })
+    expect(matches(r, max)).toBe(true)
+  })
+
+  it("except can use agent fields", () => {
+    const r = { ...makeRule({}), except: compileMatch({ agent: "build" }) }
+    expect(matches(r, max, "build")).toBe(false)
+    expect(matches(r, max, "explore")).toBe(true)
+  })
+
+  it("except without variant excludes every variant of the model", () => {
+    const r = { ...makeRule({ providerID: "zhipuai-coding-plan" }), except: compileMatch({ modelID: "glm-5.4" }) }
+    expect(matches(r, max)).toBe(false)
+    expect(matches(r, other)).toBe(true)
+  })
+})

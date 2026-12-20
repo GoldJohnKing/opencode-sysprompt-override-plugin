@@ -9,10 +9,13 @@ export interface MatchSpec {
   modelIDGlob?: string
   agent?: string
   agentGlob?: string
+  variant?: string
+  variantGlob?: string
 }
 
 export interface Rule {
   match?: MatchSpec
+  except?: MatchSpec
   mode: Mode
   position?: Position
   prompt?: string
@@ -29,6 +32,7 @@ export interface Config {
 export interface ModelLike {
   providerID: string
   id: string
+  variant?: string | undefined
 }
 
 /**
@@ -55,15 +59,18 @@ export interface CompiledMatch {
   providerID?: string
   modelID?: string
   agent?: string
+  variant?: string
   providerIDRegex?: RegExp
   modelIDRegex?: RegExp
   agentRegex?: RegExp
+  variantRegex?: RegExp
 }
 
 export interface ParsedRule {
   raw: Rule
   index: number          // -1 for the synthetic default rule
   match: CompiledMatch   // empty object {} = match-all
+  except?: CompiledMatch // populated fields exclude; absent or empty = no exclusion
   mode: Mode
   position: Position
   prompt?: string

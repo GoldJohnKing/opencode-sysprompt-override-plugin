@@ -35,7 +35,9 @@
         "modelID": { "type": "string" },
         "modelIDGlob": { "type": "string" },
         "agent": { "type": "string" },
-        "agentGlob": { "type": "string" }
+        "agentGlob": { "type": "string" },
+        "variant": { "type": "string" },
+        "variantGlob": { "type": "string" }
       }
     },
     "RuleBody": {
@@ -59,6 +61,7 @@
       "required": ["mode"],
       "properties": {
         "match": { "$ref": "#/definitions/MatchSpec" },
+        "except": { "$ref": "#/definitions/MatchSpec", "description": "Excludes requests this spec matches. Absent or empty means no exclusion." },
         "mode": { "type": "string", "enum": ["append", "replace"] },
         "position": { "type": "string", "enum": ["start", "end"], "default": "end" },
         "prompt": { "type": "string" },
