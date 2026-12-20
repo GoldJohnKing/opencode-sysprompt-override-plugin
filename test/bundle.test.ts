@@ -7,51 +7,55 @@
  *
  * Run via:  make smoke-bundle  (not included in `make test`)
  */
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from "bun:test"
+import { describe, it, expect, beforeAll, beforeEach, afterEach, spyOn } from "bun:test"
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import * as os from "node:os"
 import { tmpdir } from "node:os"
 import { spawnSync } from "node:child_process"
 
-let bundledPlugin: (ctx: any) => Promise<any>
+let pluginDef: { id: string; setup: (ctx: any) => Promise<any> }
 
 const qwen = {
   providerID: "openrouter",
   id: "qwen3-coder",
-  api: { id: "qwen3-coder", url: "", npm: "" },
-  name: "Qwen3 Coder",
-  capabilities: {},
 }
 
 const claude = {
   providerID: "anthropic",
   id: "claude-sonnet-4-6",
-  api: { id: "claude-sonnet-4-6", url: "", npm: "" },
-  name: "Claude",
-  capabilities: {},
 }
 
-function fakeCtx(directory: string) {
-  return {
-    client: {} as unknown,
-    project: {} as unknown,
-    directory,
-    worktree: directory,
-    experimental_workspace: { register: () => {} },
-    serverUrl: new URL("http://localhost"),
-    $: {} as unknown,
-  } as any
-}
+const part = (text: string) => ({ type: "text", text })
+const texts = (system: Array<{ text: string }>) => system.map((p) => p.text)
 
 let tmp: string
 let opencodeDir: string
 let configPath: string
+let fakeHome: string
+let homedirSpy: ReturnType<typeof spyOn>
+
+async function makeHarness(directory: string) {
+  const handlers: Record<string, (event: any) => void | Promise<void>> = {}
+  const ctx = {
+    location: { directory },
+    options: {},
+    session: {
+      hook: async (kind: string, handler: (event: any) => void) => {
+        handlers[kind] = handler
+        return { dispose: async () => { delete handlers[kind] } }
+      },
+    },
+  } as any
+  await pluginDef.setup(ctx)
+  return handlers
+}
 
 beforeAll(async () => {
   // Always rebuild to ensure the bundle is fresh.
   const result = spawnSync(
     "bun",
-    ["build", "src/index.ts", "--target=bun", "--outdir=dist", "--format=esm"],
+    ["build", "src/index.ts", "--target=bun", "--outdir=dist", "--format=esm", "--external", "@opencode/plugin"],
     {
       cwd: join(import.meta.dir, ".."),
       stdio: "pipe",
@@ -63,11 +67,13 @@ beforeAll(async () => {
 
   // Dynamic import of the built bundle.
   const mod = await import("../dist/index.js")
-  bundledPlugin = mod.default
+  pluginDef = mod.default
 })
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "bundle-smoke-"))
+  fakeHome = mkdtempSync(join(tmpdir(), "bundle-smoke-home-"))
+  homedirSpy = spyOn(os, "homedir").mockReturnValue(fakeHome)
   opencodeDir = join(tmp, ".opencode")
   mkdirSync(opencodeDir, { recursive: true })
   configPath = join(opencodeDir, "system-prompts.json")
@@ -75,6 +81,8 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(tmp, { recursive: true, force: true })
+  rmSync(fakeHome, { recursive: true, force: true })
+  homedirSpy.mockRestore()
 })
 
 describe("bundled plugin smoke", () => {
@@ -86,10 +94,10 @@ describe("bundled plugin smoke", () => {
         rules: [{ match: { modelIDGlob: "qwen*" }, mode: "replace", prompt: "QWEN-BUNDLE-OVERRIDE" }],
       }),
     )
-    const hooks = await bundledPlugin(fakeCtx(tmp))
-    const output = { system: ["original"] }
-    await hooks["experimental.chat.system.transform"]({ model: qwen }, output)
-    expect(output.system).toEqual(["QWEN-BUNDLE-OVERRIDE"])
+    const handlers = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system).toEqual([part("QWEN-BUNDLE-OVERRIDE")])
   })
 
   it("fail-loud: missing promptFile injects error block and writes log", async () => {
@@ -102,11 +110,11 @@ describe("bundled plugin smoke", () => {
         ],
       }),
     )
-    const hooks = await bundledPlugin(fakeCtx(tmp))
-    const output = { system: ["original"] }
-    await hooks["experimental.chat.system.transform"]({ model: qwen }, output)
-    expect(output.system[0]).toContain("<SYSTEM POLICY ERROR")
-    expect(output.system).toContain("VALID")
+    const handlers = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system[0]!.text).toContain("<SYSTEM POLICY ERROR")
+    expect(texts(system)).toContain("VALID")
 
     const logPath = join(opencodeDir, "system-prompt-override.log")
     expect(existsSync(logPath)).toBe(true)
@@ -123,17 +131,17 @@ describe("bundled plugin smoke", () => {
         rules: [{ match: { modelIDGlob: "qwen*" }, mode: "replace", prompt: "QWEN" }],
       }),
     )
-    const hooks = await bundledPlugin(fakeCtx(tmp))
-    const output = { system: ["original"] }
-    await hooks["experimental.chat.system.transform"]({ model: claude }, output)
-    expect(output.system).toEqual(["original", "DEFAULT-BUNDLE"])
+    const handlers = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: claude, agent: "build", system })
+    expect(system).toEqual([part("original"), part("DEFAULT-BUNDLE")])
   })
 
   it("no config file: silent no-op", async () => {
     // Don't write configPath — should be a no-op
-    const hooks = await bundledPlugin(fakeCtx(tmp))
-    const output = { system: ["original"] }
-    await hooks["experimental.chat.system.transform"]({ model: qwen }, output)
-    expect(output.system).toEqual(["original"])
+    const handlers = await makeHarness(tmp)
+    const system = [part("original")]
+    await handlers["context"]!({ model: qwen, agent: "build", system })
+    expect(system).toEqual([part("original")])
   })
 })

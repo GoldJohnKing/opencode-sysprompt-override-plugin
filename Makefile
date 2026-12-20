@@ -7,7 +7,7 @@ test:
 	bun test ./test/apply.test.ts ./test/config.test.ts ./test/errors.test.ts ./test/glob.test.ts ./test/integration.test.ts ./test/log.test.ts ./test/match.test.ts
 
 build:
-	bun build src/index.ts --target=bun --outdir=dist --format=esm
+	bun build src/index.ts --target=bun --outdir=dist --format=esm --external "@opencode/plugin"
 	bun x tsc --emitDeclarationOnly --outDir dist
 
 smoke-bundle: build
