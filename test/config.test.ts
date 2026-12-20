@@ -220,4 +220,43 @@ describe("hooks field", () => {
     expect(loaded.errors.length).toBe(0)
     expect(hookKinds(loaded.cfg)).toEqual([])
   })
+
+  it("captures rule-invalid for non-string agent", () => {
+    writeFileSync(configPath, JSON.stringify({
+      rules: [{ match: { agent: ["build", "plan"] }, mode: "append", prompt: "x" }],
+    }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors[0]!.code).toBe("rule-invalid")
+    expect(loaded.errors[0]!.message).toContain("agent")
+  })
+
+  it("captures rule-invalid for non-string agentGlob", () => {
+    writeFileSync(configPath, JSON.stringify({
+      rules: [{ match: { agentGlob: 42 }, mode: "append", prompt: "x" }],
+    }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors[0]!.code).toBe("rule-invalid")
+    expect(loaded.errors[0]!.message).toContain("agentGlob")
+  })
+
+  it("caches per config path: alternating projects do not thrash the cache", () => {
+    const tmpA = mkdtempSync(join(tmpdir(), "config-test-a-"))
+    const tmpB = mkdtempSync(join(tmpdir(), "config-test-b-"))
+    try {
+      mkdirSync(join(tmpA, ".opencode"), { recursive: true })
+      mkdirSync(join(tmpB, ".opencode"), { recursive: true })
+      writeFileSync(join(tmpA, ".opencode", "system-prompts.json"), JSON.stringify({ rules: [{ mode: "append", prompt: "a" }] }))
+      writeFileSync(join(tmpB, ".opencode", "system-prompts.json"), JSON.stringify({ rules: [{ mode: "append", prompt: "b" }] }))
+      clearCache()
+      const a1 = loadConfigIfChanged(tmpA)
+      const b1 = loadConfigIfChanged(tmpB)
+      const a2 = loadConfigIfChanged(tmpA)
+      // the interleaved B load must not evict A's cached entry
+      expect(a2).toBe(a1)
+      expect(b1).not.toBe(a1)
+    } finally {
+      rmSync(tmpA, { recursive: true, force: true })
+      rmSync(tmpB, { recursive: true, force: true })
+    }
+  })
 })

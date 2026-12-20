@@ -16,17 +16,20 @@ export interface LoadedConfig {
   seen: Set<string>
 }
 
-let cached: LoadedConfig | null = null
+// One cache entry per config file path. The V2 shared server routes requests
+// from several project directories through one plugin instance, so a single
+// cached entry would thrash: every request from another directory would
+// re-read and re-parse the file, and the error-dedup set would reset each
+// time, re-reporting the same errors on every request.
+const cache = new Map<string, LoadedConfig>()
 
 export function loadConfigIfChanged(projectDir: string): LoadedConfig | null {
   const found = configCandidates(projectDir).find((p) => existsSync(p))
-  if (!found) {
-    cached = null
-    return null
-  }
+  if (!found) return null
 
   const st = statSync(found)
-  if (cached && cached.path === found && cached.mtimeMs === st.mtimeMs) return cached
+  const hit = cache.get(found)
+  if (hit && hit.mtimeMs === st.mtimeMs) return hit
 
   const dir = dirname(found)
   const logPath = join(dir, "system-prompt-override.log")
@@ -43,7 +46,7 @@ export function loadConfigIfChanged(projectDir: string): LoadedConfig | null {
       errors: [{ code: "config-unreadable", message: String(err) }],
       seen,
     }
-    cached = failed
+    cache.set(found, failed)
     return failed
   }
 
@@ -57,7 +60,7 @@ export function loadConfigIfChanged(projectDir: string): LoadedConfig | null {
       errors: [{ code: "config-malformed", message: String(err) }],
       seen,
     }
-    cached = failed
+    cache.set(found, failed)
     return failed
   }
 
@@ -95,7 +98,7 @@ export function loadConfigIfChanged(projectDir: string): LoadedConfig | null {
     path: found, dir, logPath, mtimeMs: st.mtimeMs,
     cfg, parsedRules, parsedDefault, errors, seen,
   }
-  cached = loaded
+  cache.set(found, loaded)
   return loaded
 }
 
@@ -105,6 +108,15 @@ function parseRule(rule: Rule, index: number): ParsedRule {
   }
   if (rule.match !== undefined && (typeof rule.match !== "object" || rule.match === null || Array.isArray(rule.match))) {
     throw new Error(`match must be an object`)
+  }
+  if (rule.match !== undefined) {
+    const raw = rule.match as Record<string, unknown>
+    for (const key of ["agent", "agentGlob"] as const) {
+      const v = raw[key]
+      if (v !== undefined && typeof v !== "string") {
+        throw new Error(`match.${key} must be a string`)
+      }
+    }
   }
   if (rule.position !== undefined && rule.position !== "start" && rule.position !== "end") {
     throw new Error(`unknown position: ${String((rule as { position: unknown }).position)}`)
@@ -138,7 +150,7 @@ export function resolvePromptText(rule: ParsedRule, configDir: string): string {
 }
 
 export function clearCache(): void {
-  cached = null
+  cache.clear()
 }
 
 const VALID_HOOKS: readonly HookKind[] = ["context", "compaction", "generate", "title"]
