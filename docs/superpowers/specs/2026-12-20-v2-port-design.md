@@ -14,14 +14,15 @@ Port this plugin from the OpenCode 1 plugin API to the OpenCode 2 plugin API. Ke
 - Keep the config discovery order, the mtime hot reload, the fail-loud error model, and the JSONL log.
 - Add optional `agent` and `agentGlob` match fields. The V2 hook event carries `event.agent`. V1 could not match on it.
 - Add an optional root-level `hooks` array. The default is `["context"]`. The allowed values are `context`, `compaction`, `generate`, and `title`.
-- Port the test suite to the new system part shape. `bun test` passes.
+- Port the test suite to the new system part shape. `bun test` passes. Keep every existing test scenario; change only the system part shape and the hook invocation shape.
+- Port `scripts/smoke-mock.ts` to OpenCode 2. It starts a real OpenCode with a mock provider, loads the plugin, and asserts the nonce reaches the system prompt.
 - Load TypeScript directly through `package.json` exports, with no build step for daily use.
 
 ## Non-goals
 
 - No V1 support. Remove `@opencode-ai/plugin` and the V1 entry shape.
 - No npm publish. Remove semantic-release, `.releaserc.json`, and the publish workflow.
-- No V2 replacement for `smoke-mock` and `smoke-live`. Add one later if needed.
+- Delete `scripts/smoke-live.ts`. It needs a real Anthropic API key and was a manual step. Write a V2 version if the need returns.
 - No `preserveDynamic` flag for replace mode. That feature request stays open upstream.
 
 ## Anti-goals
@@ -54,4 +55,3 @@ Port this plugin from the OpenCode 1 plugin API to the OpenCode 2 plugin API. Ke
 
 - Test file layout and case list.
 - README rewrite extent.
-- Whether the bundle test keeps the `bun build` step.
