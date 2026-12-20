@@ -9,7 +9,7 @@
  * Algorithm:
  *  1. Build dist/index.js if missing (SDK kept external).
  *  2. Spin up a local HTTP mock server on a random port that speaks the
- *     OpenAI Chat Completions API (non-streaming JSON response).
+ *     OpenAI Chat Completions API (SSE streaming response).
  *  3. Create a temp project dir T with:
  *       T/.opencode/plugins/spo/index.js        (copy of dist/index.js)
  *       T/node_modules/@opencode/plugin         (symlink to the repo's copy)
@@ -46,17 +46,19 @@ const OPENCODE_BIN = (() => {
 const repoRoot = join(import.meta.dir, "..")
 const distBundle = join(repoRoot, "dist", "index.js")
 
+class SmokeFailure extends Error {}
+
+// Throws instead of exiting so the finally block can clean up the temp dirs.
 function fail(msg: string): never {
-  console.error(`\n[smoke-mock] FAIL: ${msg}`)
-  process.exit(1)
+  throw new SmokeFailure(msg)
 }
 function ok(msg: string) { console.log(`[smoke-mock] OK: ${msg}`) }
 function log(msg: string) { console.log(`[smoke-mock] ${msg}`) }
 
 // ----- 1. Build if needed ----------------------------------------------------
 
-if (!existsSync(distBundle)) {
-  log("dist/index.js not found — building...")
+log("building dist/index.js...")
+{
   const build = spawnSync(
     "bun",
     ["build", "src/index.ts", "--target=bun", "--outdir=dist", "--format=esm", "--external", "@opencode/plugin"],
@@ -64,7 +66,7 @@ if (!existsSync(distBundle)) {
   )
   if (build.status !== 0) fail("bun build failed")
 }
-ok("dist/index.js exists")
+ok("dist/index.js built")
 
 // ----- 2. Spin up mock server ------------------------------------------------
 
@@ -165,6 +167,7 @@ async function cleanup() {
   server.close()
 }
 
+let failed = false
 try {
   // Pre-seed node_modules so the bundle's external @opencode/plugin import
   // resolves from the temp project. (If the V2 loader supplies the SDK itself,
@@ -233,15 +236,21 @@ try {
     ],
     {
       cwd: tmp,
-      env: {
-        ...process.env,
+      env: (() => {
+        const env: Record<string, string> = { ...process.env }
+        // Drop OPENCODE_* so a developer's shell cannot point the child at a
+        // different config (e.g. OPENCODE_SYSTEM_PROMPT_CONFIG).
+        for (const key of Object.keys(env)) {
+          if (key.startsWith("OPENCODE_")) delete env[key]
+        }
         // Sandbox home so the developer's real global config and global
         // plugins (superpowers, etc.) never load in the smoke run.
-        HOME: fakeHome,
-        XDG_CONFIG_HOME: join(fakeHome, ".config"),
-        XDG_DATA_HOME: join(fakeHome, ".local", "share"),
-        XDG_CACHE_HOME: join(fakeHome, ".cache"),
-      },
+        env.HOME = fakeHome
+        env.XDG_CONFIG_HOME = join(fakeHome, ".config")
+        env.XDG_DATA_HOME = join(fakeHome, ".local", "share")
+        env.XDG_CACHE_HOME = join(fakeHome, ".cache")
+        return env
+      })(),
       stdio: ["pipe", "pipe", "pipe"],
     },
   )
@@ -330,10 +339,18 @@ try {
     fail(`nonce "${nonce}" not found in any system message received by mock server`)
   }
 
+} catch (err) {
+  if (err instanceof SmokeFailure) {
+    console.error(`\n[smoke-mock] FAIL: ${err.message}`)
+  } else {
+    console.error("\n[smoke-mock] FAIL: unexpected error:", err)
+  }
+  failed = true
 } finally {
   // ----- 6. Cleanup ------------------------------------------------------------
   await cleanup()
 }
 
+if (failed) process.exit(1)
 log("smoke-mock PASSED")
 process.exit(0)
