@@ -1,0 +1,92 @@
+import type { ParsedRule } from "./types"
+
+/** Stem of every instruction entry key the plugin owns. */
+export const ENTRY_KEY_STEM = "sysprompt-override"
+
+/** Key of the `default` rule. It never collides with a rule key in one session. */
+export const DEFAULT_ENTRY_KEY = ENTRY_KEY_STEM + ".default"
+
+const WILDCARDS_ONLY = /^[*?]+$/
+const DISALLOWED = /[^a-z0-9._-]+/g
+const HAS_LETTER_OR_DIGIT = /[a-z0-9]/
+
+/** Lowercases `value` and folds each run of characters outside the key
+ * schema into one dash. Returns "" when no letter or digit remains, so the
+ * caller can drop the segment. */
+export function sanitizeSegment(value: string): string {
+  const cleaned = value.toLowerCase().replace(DISALLOWED, "-")
+  return HAS_LETTER_OR_DIGIT.test(cleaned) ? cleaned : ""
+}
+
+/** Segment for one match field. An exact string wins over a glob. A glob made
+ * of wildcards only constrains nothing and yields no segment. */
+function fieldSegment(exact: unknown, glob: unknown): string | undefined {
+  if (typeof exact === "string") return sanitizeSegment(exact)
+  if (typeof glob !== "string") return undefined
+  if (WILDCARDS_ONLY.test(glob)) return undefined
+  return sanitizeSegment(glob.replace(/[*?]/g, "any"))
+}
+
+/** Key derived from the `match` fields a rule sets. Reads only `rule.raw`. */
+export function baseEntryKey(rule: ParsedRule): string {
+  const match = rule.raw.match ?? {}
+  const provider = fieldSegment(match.providerID, match.providerIDGlob)
+  const model = fieldSegment(match.modelID, match.modelIDGlob)
+  const variant = fieldSegment(match.variant, match.variantGlob)
+  const agent = fieldSegment(match.agent, match.agentGlob)
+
+  const parts: string[] = []
+  if (provider) parts.push("." + provider)
+  if (model) parts.push("." + model)
+  if (variant) parts.push((model ? "_" : ".") + variant)
+  if (agent) parts.push("." + agent)
+  return ENTRY_KEY_STEM + parts.join("")
+}
+
+/** The part after the last path separator, sanitized; the rule index when
+ * nothing readable remains. */
+function fileDiscriminator(promptFile: string, index: number): string {
+  const name = promptFile.slice(Math.max(promptFile.lastIndexOf("/"), promptFile.lastIndexOf("\\")) + 1)
+  return sanitizeSegment(name) || String(index)
+}
+
+/** Final key for every rule, keyed by `rule.index`. Rules that share a base
+ * key form a collision group and get a discriminator, decided over all rules
+ * so a key never depends on which rules match one session. */
+export function assignEntryKeys(rules: ReadonlyArray<ParsedRule>): Map<number, string> {
+  const groups = new Map<string, ParsedRule[]>()
+  for (const rule of rules) {
+    const base = baseEntryKey(rule)
+    const group = groups.get(base)
+    if (group) group.push(rule)
+    else groups.set(base, [rule])
+  }
+
+  const result = new Map<number, string>()
+  for (const [base, group] of groups) {
+    if (group.length === 1) {
+      result.set(group[0]!.index, base)
+      continue
+    }
+    const keyed = new Map<ParsedRule, string>()
+    for (const rule of group) {
+      const suffix =
+        typeof rule.raw.promptFile === "string"
+          ? fileDiscriminator(rule.raw.promptFile, rule.index)
+          : `inline-${rule.index}`
+      keyed.set(rule, `${base}.${suffix}`)
+    }
+    for (const rule of group) {
+      let key = keyed.get(rule)!
+      if (group.some((other) => other !== rule && keyed.get(other) === key)) key = `${key}.${rule.index}`
+      result.set(rule.index, key)
+    }
+  }
+  return result
+}
+
+/** True when an entry key belongs to this plugin: the bare stem, anything
+ * under it, and the legacy index keys. */
+export function ownsEntryKey(key: string): boolean {
+  return key === ENTRY_KEY_STEM || key.startsWith(ENTRY_KEY_STEM + ".")
+}
