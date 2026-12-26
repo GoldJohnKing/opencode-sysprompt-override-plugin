@@ -38,6 +38,7 @@ Key rule for each rule in `rules`:
 Other rules:
 
 - If two or more rules compute the same key, the rules form a collision group. Append `.` plus the sanitized file name of `promptFile` to each file rule in the group. The file name is the part after the last `/` or `\`. If it has no letter or digit, use `<index>`. Append `.inline-<index>` to each inline rule in the group. If two keys are still equal, append `.<index>` to each. Then walk the rules in declared order with a set of taken keys. When the key of a rule is already taken, append `.<n>` with `n` equal to the index of the rule, and increase `n` until the key is free. This step keeps every key unique, because a discriminated key can equal the key of a rule in another group. The plugin detects collision groups at config load over all rules, so a key does not depend on the rules that match one session.
+- A match value that is not a string makes the rule invalid. `loadConfigIfChanged` reports `rule-invalid` for each of the eight match fields.
 - The `default` rule keeps the key `sysprompt-override.default`.
 - An entry belongs to the plugin when its key is `sysprompt-override` or starts with `sysprompt-override.`. Update the filters in `syncSession` and `removeAllEntries`.
 - `system` mode does not change.

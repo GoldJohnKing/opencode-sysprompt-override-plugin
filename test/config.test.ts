@@ -113,6 +113,23 @@ describe("loadConfigIfChanged", () => {
     expect(loaded!.errors[0]!.code).toBe("rule-invalid")
   })
 
+  it("captures rule-invalid for non-string modelID", () => {
+    writeFileSync(configPath, JSON.stringify({ rules: [{ match: { modelID: 5 }, mode: "append", prompt: "A" }] }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors[0]!.code).toBe("rule-invalid")
+    expect(loaded.errors[0]!.message).toContain("match.modelID must be a string")
+    expect(loaded.parsedRules.length).toBe(0)
+    expect(loaded.entryKeys.size).toBe(0)
+  })
+
+  it("captures rule-invalid for non-string providerIDGlob", () => {
+    writeFileSync(configPath, JSON.stringify({ rules: [{ match: { providerIDGlob: ["openrouter"] }, mode: "append", prompt: "A" }] }))
+    const loaded = loadConfigIfChanged(tmp)!
+    expect(loaded.errors[0]!.code).toBe("rule-invalid")
+    expect(loaded.errors[0]!.message).toContain("match.providerIDGlob must be a string")
+    expect(loaded.parsedRules.length).toBe(0)
+  })
+
   it("captures rule-invalid for unknown position", () => {
     writeFileSync(configPath, JSON.stringify({
       rules: [{ mode: "append", position: "middle", prompt: "x" }],

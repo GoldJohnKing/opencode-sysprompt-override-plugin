@@ -119,7 +119,7 @@ function validateSpecFields(spec: MatchSpec | undefined, label: string): void {
     throw new Error(`${label} must be an object`)
   }
   const raw = spec as Record<string, unknown>
-  for (const key of ["agent", "agentGlob", "variant", "variantGlob"] as const) {
+  for (const key of ["providerID", "providerIDGlob", "modelID", "modelIDGlob", "agent", "agentGlob", "variant", "variantGlob"] as const) {
     const v = raw[key]
     if (v !== undefined && typeof v !== "string") {
       throw new Error(`${label}.${key} must be a string`)
