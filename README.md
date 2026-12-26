@@ -183,7 +183,7 @@ A rule with no `match` (or empty `{}`) applies to every model and every agent.
 
 ### Precedence
 
-1. All matching rules in `rules` apply, in declared order.
+1. All matching rules in `rules` apply, in declared order. In `entry` mode OpenCode sorts the context blocks by key, so the order follows the key.
 2. If no explicit rule matched, `default` applies, when present.
 3. `replace` clears the system prompt before it writes. Later rules apply on top.
 
@@ -194,6 +194,17 @@ The root-level `delivery` field selects how rules reach the model. The mode is r
 **Upgrading from system mode:** with the default flip, `replace`, `position`, and `hooks` no longer apply (entries are additive), `hooks: []` no longer disables the plugin (use an empty `rules` list or remove the config), and errors no longer inject prompt blocks. Set `"delivery": "system"` to keep the previous behavior exactly.
 
 **`entry` (default)** — the plugin never touches the system prompt. On session creation, model switches, and agent switches it evaluates the rules against the session's own model and agent, then writes each matching rule as a per-session instruction entry. OpenCode renders entries in the system context area, delivers value changes as chronological turn-boundary updates, and folds them into the system baseline at compaction. Subagent child sessions get their own entries, matched by the child session's model and agent. An edited promptFile reaches the session before its next message. In this mode `mode`, `position`, and `hooks` have no effect, and errors go to the log and stderr without a prompt block.
+
+**Entry keys** name the `match` fields of the rule, so a TUI notice such as `Instructions updated: api/<key>` says which rule changed. The key is `sysprompt-override` followed by the fields that the rule sets, in this order: provider, model, variant, agent. Provider and model are joined with `.`. Model and variant are joined with `_`. Agent comes last after a `.`. In a glob, `*` and `?` show as `any`. A glob with wildcards only adds nothing. A rule without `match` fields uses the bare key `sysprompt-override`. When two rules produce the same key, a file rule adds its file name and an inline rule adds `inline-<index>`. The `default` rule keeps `sysprompt-override.default`.
+
+| `match` | Key |
+|---|---|
+| `{ "providerID": "zhipuai-coding-plan", "modelID": "glm-5.4", "variant": "high" }` | `sysprompt-override.zhipuai-coding-plan.glm-5.4_high` |
+| `{ "modelIDGlob": "glm-*" }` | `sysprompt-override.glm-any` |
+| `{ "providerID": "anthropic", "agent": "build" }` | `sysprompt-override.anthropic.build` |
+| none | `sysprompt-override` |
+
+When you upgrade from 0.2.5 or earlier, each open session shows one notice that lists the old key and the new key.
 
 **`system`** — the legacy path: the plugin appends to or replaces the system prompt on every matching request. `mode`, `position`, and `hooks` apply, and errors inject `<SYSTEM POLICY ERROR>` blocks.
 

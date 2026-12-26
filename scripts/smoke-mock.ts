@@ -326,7 +326,7 @@ try {
       // context block. A regression to plain system-prompt mutation would
       // append the nonce without the wrapper and fail here.
       if (text.includes(nonce)) {
-        if (text.includes('<context key="sysprompt-override.0">')) {
+        if (text.includes('<context key="sysprompt-override">')) {
           found = true
           ok(`nonce found inside the context block: "${nonce}"`)
         } else {
