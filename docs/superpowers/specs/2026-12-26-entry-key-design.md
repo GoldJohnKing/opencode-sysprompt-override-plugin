@@ -32,12 +32,12 @@ Key rule for each rule in `rules`:
 2. Add one segment for each field that `match` sets. The order is `providerID` (or `providerIDGlob`), `modelID` (or `modelIDGlob`), `variant` (or `variantGlob`), then `agent` (or `agentGlob`).
 3. Join segments with `.`. Join the model segment and the variant segment with `_`.
 4. In a glob value, show `*` and `?` as `any`. A value with wildcards only (for example `"*"`) sets no constraint and adds no segment.
-5. Sanitize each segment: lowercase it, then replace each run of characters outside `a-z`, `0-9`, `.`, `_`, `-` with `-`. Drop a segment that is empty after this step.
+5. Sanitize each segment: lowercase it, then replace each run of characters outside `a-z`, `0-9`, `.`, `_`, `-` with `-`. Drop a segment that has no letter or digit after this step. A match value that is not a string adds no segment.
 6. If no segment remains, the key is `sysprompt-override` with no suffix.
 
 Other rules:
 
-- If two or more rules compute the same key, the rules form a collision group. Append `.` plus the sanitized file name of `promptFile` (without its directory) to each file rule in the group. Append `.inline-<index>` to each inline rule in the group. If two keys are still equal, append `.<index>` to each. The plugin detects collision groups at config load over all rules, so a key does not depend on the rules that match one session.
+- If two or more rules compute the same key, the rules form a collision group. Append `.` plus the sanitized file name of `promptFile` to each file rule in the group. The file name is the part after the last `/` or `\`. If it has no letter or digit, use `<index>`. Append `.inline-<index>` to each inline rule in the group. If two keys are still equal, append `.<index>` to each. The plugin detects collision groups at config load over all rules, so a key does not depend on the rules that match one session.
 - The `default` rule keeps the key `sysprompt-override.default`.
 - An entry belongs to the plugin when its key is `sysprompt-override` or starts with `sysprompt-override.`. Update the filters in `syncSession` and `removeAllEntries`.
 - `system` mode does not change.
