@@ -62,25 +62,42 @@ export function assignEntryKeys(rules: ReadonlyArray<ParsedRule>): Map<number, s
     else groups.set(base, [rule])
   }
 
-  const result = new Map<number, string>()
+  // Key after the group pass: the base key, or the base key plus a discriminator.
+  const keyed = new Map<ParsedRule, string>()
   for (const [base, group] of groups) {
     if (group.length === 1) {
-      result.set(group[0]!.index, base)
+      keyed.set(group[0]!, base)
       continue
     }
-    const keyed = new Map<ParsedRule, string>()
+    const discriminated = new Map<ParsedRule, string>()
     for (const rule of group) {
       const suffix =
         typeof rule.raw.promptFile === "string"
           ? fileDiscriminator(rule.raw.promptFile, rule.index)
           : `inline-${rule.index}`
-      keyed.set(rule, `${base}.${suffix}`)
+      discriminated.set(rule, `${base}.${suffix}`)
     }
     for (const rule of group) {
-      let key = keyed.get(rule)!
-      if (group.some((other) => other !== rule && keyed.get(other) === key)) key = `${key}.${rule.index}`
-      result.set(rule.index, key)
+      const key = discriminated.get(rule)!
+      const shared = group.some((other) => other !== rule && discriminated.get(other) === key)
+      keyed.set(rule, shared ? `${key}.${rule.index}` : key)
     }
+  }
+
+  // A discriminated key can equal the key of a rule in another group, and an
+  // index suffix can equal a file name. Settle each clash in declared order so
+  // every rule keeps its own entry.
+  const result = new Map<number, string>()
+  const taken = new Set<string>()
+  for (const rule of rules) {
+    let key = keyed.get(rule)!
+    if (taken.has(key)) {
+      let n = rule.index
+      while (taken.has(`${key}.${n}`)) n++
+      key = `${key}.${n}`
+    }
+    taken.add(key)
+    result.set(rule.index, key)
   }
   return result
 }

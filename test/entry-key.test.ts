@@ -129,6 +129,32 @@ describe("assignEntryKeys", () => {
     expect(assignEntryKeys(rules).get(0)).toBe("sysprompt-override.qwen3-coder.a.md")
   })
 
+  it("keeps final keys unique when a discriminated key equals another group's base key", () => {
+    const rules = [
+      file("a.md", { modelID: "qwen3-coder" }, 0),
+      inline({ modelID: "qwen3-coder" }, 1),
+      file("agent.md", { modelID: "qwen3-coder", agent: "a.md" }, 2),
+    ]
+    const keys = [...assignEntryKeys(rules).values()]
+    expect(new Set(keys).size).toBe(3)
+    expect(keys).toEqual([
+      "sysprompt-override.qwen3-coder.a.md",
+      "sysprompt-override.qwen3-coder.inline-1",
+      "sysprompt-override.qwen3-coder.a.md.2",
+    ])
+  })
+
+  it("keeps final keys unique when an index suffix equals another rule's key", () => {
+    const rules = [
+      file("a.md", { modelID: "x" }, 0),
+      file("a.md", { modelID: "x" }, 1),
+      file("a.md.0", { modelID: "x" }, 2),
+    ]
+    const keys = [...assignEntryKeys(rules).values()]
+    expect(new Set(keys).size).toBe(3)
+    for (const key of keys) expect(key).toMatch(/^[a-z0-9][a-z0-9._-]*$/)
+  })
+
   it("keeps the default key constant", () => {
     expect(DEFAULT_ENTRY_KEY).toBe("sysprompt-override.default")
   })
