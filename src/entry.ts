@@ -2,9 +2,8 @@ import { join } from "node:path"
 import { loadConfigIfChanged, resolvePromptText, type LoadedConfig } from "./config"
 import { matches } from "./match"
 import { reportError, flushErrors, type ErrorContext } from "./errors"
+import { DEFAULT_ENTRY_KEY, ownsEntryKey } from "./entry-key"
 import type { ModelLike, ParsedRule } from "./types"
-
-const KEY_PREFIX = "sysprompt-override."
 
 /** Process-level state: once a config has been seen, its disappearance
  * triggers entry cleanup instead of a silent no-op, so deleting the config
@@ -19,8 +18,6 @@ export function resetEntryState(): void {
   lastLogPath = undefined
   lastConfigPath = undefined
 }
-const DEFAULT_KEY = KEY_PREFIX + "default"
-
 const SYNC_EVENT_TYPES = ["session.created", "session.model.selected", "session.agent.selected"]
 
 export interface SessionInfoLike {
@@ -64,8 +61,8 @@ function makeErrorContext(loaded: LoadedConfig): ErrorContext {
 /**
  * Evaluates the rules against one session's model and agent and reconciles
  * this plugin's instruction entries for that session: put new or changed
- * values, remove stale keys, never touch entries outside the
- * "sysprompt-override." prefix. Never throws.
+ * values, remove stale keys, never touch entries that `ownsEntryKey`
+ * rejects. Never throws.
  */
 export async function syncSession(ctx: EntryContext, sessionID: string): Promise<void> {
   const loaded = loadConfigIfChanged(ctx.location.directory)
@@ -109,14 +106,14 @@ export async function syncSession(ctx: EntryContext, sessionID: string): Promise
   if (matched.length > 0) {
     for (const rule of matched) {
       try {
-        desired.set(KEY_PREFIX + rule.index, resolvePromptText(rule, loaded.dir))
+        desired.set(loaded.entryKeys.get(rule.index)!, resolvePromptText(rule, loaded.dir))
       } catch (err) {
         reportError(errCtx, "promptfile-error", String(err), { ruleIndex: rule.index })
       }
     }
   } else if (loaded.parsedDefault) {
     try {
-      desired.set(DEFAULT_KEY, resolvePromptText(loaded.parsedDefault, loaded.dir))
+      desired.set(DEFAULT_ENTRY_KEY, resolvePromptText(loaded.parsedDefault, loaded.dir))
     } catch (err) {
       reportError(errCtx, "default-promptfile-error", String(err))
     }
@@ -124,7 +121,7 @@ export async function syncSession(ctx: EntryContext, sessionID: string): Promise
 
   let current: Array<{ key: string; value: unknown }> = []
   try {
-    current = (await ctx.session.instructions.entry.list({ sessionID })).filter((e) => e.key.startsWith(KEY_PREFIX))
+    current = (await ctx.session.instructions.entry.list({ sessionID })).filter((e) => ownsEntryKey(e.key))
   } catch (err) {
     reportError(errCtx, "entry-sync-error", String(err), { dedupeKey: `list:${sessionID}` })
     flushErrors(errCtx)
@@ -165,7 +162,7 @@ async function removeAllEntries(ctx: EntryContext, sessionID: string): Promise<v
   }
   let current: Array<{ key: string }> = []
   try {
-    current = (await ctx.session.instructions.entry.list({ sessionID })).filter((e) => e.key.startsWith(KEY_PREFIX))
+    current = (await ctx.session.instructions.entry.list({ sessionID })).filter((e) => ownsEntryKey(e.key))
   } catch (err) {
     reportError(errCtx, "entry-sync-error", String(err), { dedupeKey: `list:${sessionID}` })
     flushErrors(errCtx)

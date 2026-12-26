@@ -186,7 +186,7 @@ describe("syncSession", () => {
     const { ctx, rec } = makeCtx(tmp)
     rec.sessions.set("ses1", qwenSession)
     await syncSession(ctx, "ses1")
-    expect(rec.puts).toEqual([{ sessionID: "ses1", key: "sysprompt-override.0", value: "RULE-TEXT" }])
+    expect(rec.puts).toEqual([{ sessionID: "ses1", key: "sysprompt-override.openrouter.qwen3-coder", value: "RULE-TEXT" }])
   })
 
   it("multiple matching rules each get an entry", async () => {
@@ -197,7 +197,7 @@ describe("syncSession", () => {
     const { ctx, rec } = makeCtx(tmp)
     rec.sessions.set("ses1", qwenSession)
     await syncSession(ctx, "ses1")
-    expect(rec.puts.map((p) => p.key)).toEqual(["sysprompt-override.0", "sysprompt-override.1"])
+    expect(rec.puts.map((p) => p.key)).toEqual(["sysprompt-override.openrouter", "sysprompt-override.build"])
   })
 
   it("default fires only when no explicit rule matched", async () => {
@@ -212,7 +212,7 @@ describe("syncSession", () => {
     // a matching session gets only the rule, not the default
     rec.sessions.set("ses-qwen", qwenSession)
     await syncSession(ctx, "ses-qwen")
-    expect(rec.puts.filter((p) => p.sessionID === "ses-qwen")).toEqual([{ sessionID: "ses-qwen", key: "sysprompt-override.0", value: "RULE" }])
+    expect(rec.puts.filter((p) => p.sessionID === "ses-qwen")).toEqual([{ sessionID: "ses-qwen", key: "sysprompt-override.openrouter", value: "RULE" }])
   })
 
   it("promptFile failure reports and skips that rule", async () => {
@@ -223,7 +223,7 @@ describe("syncSession", () => {
     const { ctx, rec } = makeCtx(tmp)
     rec.sessions.set("ses1", qwenSession)
     await syncSession(ctx, "ses1")
-    expect(rec.puts.map((p) => p.key)).toEqual(["sysprompt-override.1"])
+    expect(rec.puts.map((p) => p.key)).toEqual(["sysprompt-override"])
     expect(stderrLines().some((l) => l.includes("code=promptfile-error"))).toBe(true)
   })
 
@@ -235,7 +235,7 @@ describe("syncSession", () => {
     expect(rec.puts.length).toBe(1)
     rec.sessions.set("ses1", claudeSession)
     await syncSession(ctx, "ses1")
-    expect(rec.removes).toEqual([{ sessionID: "ses1", key: "sysprompt-override.0" }])
+    expect(rec.removes).toEqual([{ sessionID: "ses1", key: "sysprompt-override.openrouter" }])
   })
 
   it("foreign entry keys are untouched", async () => {
@@ -246,7 +246,7 @@ describe("syncSession", () => {
     await syncSession(ctx, "ses1")
     expect(rec.removes).toEqual([])
     expect(rec.entriesBySession.get("ses1")!.some((e) => e.key === "other-source")).toBe(true)
-    expect(rec.puts.map((p) => p.key)).toEqual(["sysprompt-override.0"])
+    expect(rec.puts.map((p) => p.key)).toEqual(["sysprompt-override"])
   })
 
   it("no config file: sync makes no API calls", async () => {
@@ -263,7 +263,7 @@ describe("syncSession", () => {
     const { ctx, rec } = makeCtx(tmp)
     rec.sessions.set("ses-child", { agent: "explore", model: { providerID: "openrouter", id: "any-model" } })
     await syncSession(ctx, "ses-child")
-    expect(rec.puts).toEqual([{ sessionID: "ses-child", key: "sysprompt-override.0", value: "SUB" }])
+    expect(rec.puts).toEqual([{ sessionID: "ses-child", key: "sysprompt-override.openrouter.explore", value: "SUB" }])
     rec.sessions.set("ses-main", qwenSession)
     await syncSession(ctx, "ses-main")
     expect(rec.puts.filter((p) => p.sessionID === "ses-main").length).toBe(0)
@@ -314,7 +314,7 @@ describe("review follow-up fixes", () => {
     expect(rec.puts.length).toBe(1)
     rmSync(configPath)
     await syncSession(ctx, "ses1")
-    expect(rec.removes).toEqual([{ sessionID: "ses1", key: "sysprompt-override.0" }])
+    expect(rec.removes).toEqual([{ sessionID: "ses1", key: "sysprompt-override" }])
   })
 
   it("sync errors from different sessions are not deduped together", async () => {
@@ -405,7 +405,7 @@ describe("review follow-up coverage", () => {
     const future = new Date(Date.now() + 5000)
     utimesSync(configPath, future, future)
     await syncSession(ctx, "ses1")
-    expect(rec.removes).toEqual([{ sessionID: "ses1", key: "sysprompt-override.0" }])
+    expect(rec.removes).toEqual([{ sessionID: "ses1", key: "sysprompt-override.openrouter" }])
   })
 })
 
@@ -453,3 +453,52 @@ describe("second review follow-ups", () => {
   })
 })
 
+describe("entry keys", () => {
+  it("legacy index keys are removed on the first sync after upgrade", async () => {
+    setConfig({ rules: [{ match: { providerID: "openrouter" }, mode: "append", prompt: "A" }] })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses1", qwenSession)
+    rec.entriesBySession.set("ses1", [{ key: "sysprompt-override.0", value: "A" }])
+    await syncSession(ctx, "ses1")
+    expect(rec.puts.map((p) => p.key)).toEqual(["sysprompt-override.openrouter"])
+    expect(rec.removes).toEqual([{ sessionID: "ses1", key: "sysprompt-override.0" }])
+  })
+
+  it("the default entry is not rewritten after the upgrade", async () => {
+    setConfig({ default: { mode: "append", prompt: "DEFAULT-TEXT" } })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses1", claudeSession)
+    rec.entriesBySession.set("ses1", [{ key: "sysprompt-override.default", value: "DEFAULT-TEXT" }])
+    await syncSession(ctx, "ses1")
+    expect(rec.puts).toEqual([])
+    expect(rec.removes).toEqual([])
+  })
+
+  it("a rule narrowed from no match to a provider replaces the bare key", async () => {
+    setConfig({ rules: [{ match: {}, mode: "append", prompt: "A" }] })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses1", qwenSession)
+    await syncSession(ctx, "ses1")
+    expect(rec.puts.map((p) => p.key)).toEqual(["sysprompt-override"])
+    setConfig({ rules: [{ match: { providerID: "openrouter" }, mode: "append", prompt: "A" }] }, { bump: true })
+    await syncSession(ctx, "ses1")
+    expect(rec.removes).toEqual([{ sessionID: "ses1", key: "sysprompt-override" }])
+    expect(rec.puts.map((p) => p.key)).toEqual(["sysprompt-override", "sysprompt-override.openrouter"])
+  })
+
+  it("colliding rules get distinct keys", async () => {
+    writeFileSync(join(opencodeDir, "a.md"), "A-TEXT")
+    writeFileSync(join(opencodeDir, "b.md"), "B-TEXT")
+    setConfig({ rules: [
+      { match: { modelID: "qwen3-coder" }, mode: "append", promptFile: "a.md" },
+      { match: { modelID: "qwen3-coder" }, mode: "append", promptFile: "b.md" },
+    ] })
+    const { ctx, rec } = makeCtx(tmp)
+    rec.sessions.set("ses1", qwenSession)
+    await syncSession(ctx, "ses1")
+    expect(rec.puts).toEqual([
+      { sessionID: "ses1", key: "sysprompt-override.qwen3-coder.a.md", value: "A-TEXT" },
+      { sessionID: "ses1", key: "sysprompt-override.qwen3-coder.b.md", value: "B-TEXT" },
+    ])
+  })
+})

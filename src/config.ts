@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 import { homedir } from "node:os"
 import type { Config, Delivery, HookKind, MatchSpec, ParsedRule, Rule } from "./types"
 import { compileMatch } from "./match"
+import { assignEntryKeys } from "./entry-key"
 
 export interface LoadedConfig {
   path: string
@@ -14,6 +15,7 @@ export interface LoadedConfig {
   parsedDefault: ParsedRule | null
   errors: Array<{ code: string; message: string; ruleIndex?: number }>
   seen: Set<string>
+  entryKeys: ReadonlyMap<number, string>
 }
 
 // One cache entry per config file path. The V2 shared server routes requests
@@ -42,7 +44,7 @@ export function loadConfigIfChanged(projectDir: string): LoadedConfig | null {
   } catch (err) {
     const failed: LoadedConfig = {
       path: found, dir, logPath, mtimeMs: st.mtimeMs,
-      cfg: {}, parsedRules: [], parsedDefault: null,
+      cfg: {}, parsedRules: [], parsedDefault: null, entryKeys: new Map<number, string>(),
       errors: [{ code: "config-unreadable", message: String(err) }],
       seen,
     }
@@ -56,7 +58,7 @@ export function loadConfigIfChanged(projectDir: string): LoadedConfig | null {
   } catch (err) {
     const failed: LoadedConfig = {
       path: found, dir, logPath, mtimeMs: st.mtimeMs,
-      cfg: {}, parsedRules: [], parsedDefault: null,
+      cfg: {}, parsedRules: [], parsedDefault: null, entryKeys: new Map<number, string>(),
       errors: [{ code: "config-malformed", message: String(err) }],
       seen,
     }
@@ -105,6 +107,7 @@ export function loadConfigIfChanged(projectDir: string): LoadedConfig | null {
   const loaded: LoadedConfig = {
     path: found, dir, logPath, mtimeMs: st.mtimeMs,
     cfg, parsedRules, parsedDefault, errors, seen,
+    entryKeys: assignEntryKeys(parsedRules),
   }
   cache.set(found, loaded)
   return loaded

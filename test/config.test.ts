@@ -157,6 +157,21 @@ describe("loadConfigIfChanged", () => {
     const loaded = loadConfigIfChanged(tmp)
     expect(loaded!.logPath).toBe(join(opencodeDir, "system-prompt-override.log"))
   })
+
+  it("entryKeys maps each rule index to its entry key", () => {
+    writeFileSync(configPath, JSON.stringify({ rules: [
+      { match: { providerID: "openrouter", modelID: "qwen3-coder" }, mode: "append", prompt: "A" },
+      { match: {}, mode: "append", prompt: "B" },
+    ] }))
+    expect(loadConfigIfChanged(tmp)!.entryKeys).toEqual(
+      new Map([[0, "sysprompt-override.openrouter.qwen3-coder"], [1, "sysprompt-override"]]),
+    )
+  })
+
+  it("entryKeys is empty when the config is malformed", () => {
+    writeFileSync(configPath, "{ broken json")
+    expect(loadConfigIfChanged(tmp)!.entryKeys.size).toBe(0)
+  })
 })
 
 describe("resolvePromptText", () => {
