@@ -24,7 +24,21 @@ function fieldSegment(exact: unknown, glob: unknown): string | undefined {
   if (typeof exact === "string") return sanitizeSegment(exact)
   if (typeof glob !== "string") return undefined
   if (WILDCARDS_ONLY.test(glob)) return undefined
-  return sanitizeSegment(glob.replace(/[*?]/g, "any"))
+  return sanitizeSegment(wildcardsToAny(glob))
+}
+
+/** `*` and `?` become `any`. A dash keeps `any` apart from a touching letter
+ * or digit, and drops out next to `.`, `_`, another dash, or the edge, so
+ * `glm-*` gives `glm-any` and `qwen*` gives `qwen-any`. */
+function wildcardsToAny(glob: string): string {
+  return glob
+    .toLowerCase()
+    .replace(/[*?]+/g, "-any-")
+    .replace(/-+/g, "-")
+    .replace(/([._])-any/g, "$1any")
+    .replace(/any-([._])/g, "any$1")
+    .replace(/^-any(?=-|$)/, "any")
+    .replace(/(^|[._-])any-$/, "$1any")
 }
 
 /** Key derived from the `match` fields a rule sets. Reads only `rule.raw`. */

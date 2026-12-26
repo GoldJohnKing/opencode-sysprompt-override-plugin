@@ -31,7 +31,7 @@ Key rule for each rule in `rules`:
 1. Start with the prefix `sysprompt-override`.
 2. Add one segment for each field that `match` sets. The order is `providerID` (or `providerIDGlob`), `modelID` (or `modelIDGlob`), `variant` (or `variantGlob`), then `agent` (or `agentGlob`).
 3. Join segments with `.`. Join the model segment and the variant segment with `_`.
-4. In a glob value, show `*` and `?` as `any`. A value with wildcards only (for example `"*"`) sets no constraint and adds no segment.
+4. In a glob value, show `*` and `?` as `any`. A wildcard that touches a letter or a digit gets a `-` between them, so `qwen*` gives `qwen-any`. A value with wildcards only (for example `"*"`) sets no constraint and adds no segment.
 5. Sanitize each segment: lowercase it, then replace each run of characters outside `a-z`, `0-9`, `.`, `_`, `-` with `-`. Drop a segment that has no letter or digit after this step. A match value that is not a string adds no segment.
 6. If no segment remains, the key is `sysprompt-override` with no suffix.
 

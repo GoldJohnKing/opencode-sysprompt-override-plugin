@@ -51,6 +51,21 @@ describe("baseEntryKey", () => {
     expect(base({ modelIDGlob: "glm-5.?" })).toBe("sysprompt-override.glm-5.any")
   })
 
+  it("separates a wildcard from a touching letter or digit", () => {
+    expect(base({ modelIDGlob: "qwen*" })).toBe("sysprompt-override.qwen-any")
+    expect(base({ modelIDGlob: "gpt??4" })).toBe("sysprompt-override.gpt-any-4")
+  })
+
+  it("shows each glob field with any", () => {
+    expect(base({ providerIDGlob: "open*" })).toBe("sysprompt-override.open-any")
+    expect(base({ modelID: "glm-5.4", variantGlob: "h*" })).toBe("sysprompt-override.glm-5.4_h-any")
+    expect(base({ agentGlob: "rev*" })).toBe("sysprompt-override.rev-any")
+  })
+
+  it("joins a lone variant with a dot", () => {
+    expect(base({ variant: "high" })).toBe("sysprompt-override.high")
+  })
+
   it("drops a glob value made of wildcards only", () => {
     expect(base({ modelIDGlob: "*" })).toBe("sysprompt-override")
     expect(base({ providerID: "openrouter", modelIDGlob: "*" })).toBe("sysprompt-override.openrouter")
